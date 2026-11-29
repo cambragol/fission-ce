@@ -2868,7 +2868,7 @@ char* artBuildFilePath(int fid)
                 f1FileName);
 
             // Prefer the Fallout 1 PNG.
-            if (artPathExists(f1PngPath)){
+            if (artPathExists(f1PngPath)) {
                 // If a matching Fallout 1 FRM exists, use it as the PNG's
                 // inherited frame information.
                 if (artPathExists(f1FrmPath)) {

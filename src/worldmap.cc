@@ -116,17 +116,17 @@ namespace fallout {
 #define WM_VIEW_HEIGHT (443)
 
 // Generated 'Fallback' worldmap location labels
-#define WM_FALLBACK_LABEL_WIDTH       82
-#define WM_FALLBACK_LABEL_HEIGHT      18
+#define WM_FALLBACK_LABEL_WIDTH 82
+#define WM_FALLBACK_LABEL_HEIGHT 18
 
-#define WM_FALLBACK_GLYPH_WIDTH       8
-#define WM_FALLBACK_GLYPH_HEIGHT      10
-#define WM_FALLBACK_GLYPH_COUNT       37
+#define WM_FALLBACK_GLYPH_WIDTH 8
+#define WM_FALLBACK_GLYPH_HEIGHT 10
+#define WM_FALLBACK_GLYPH_COUNT 37
 
 #define WM_FALLBACK_LABEL_BACKGROUND_COUNT 10
 
 #define WM_FALLBACK_LABEL_BACKGROUND_ART_ID 6436
-#define WM_FALLBACK_LABEL_ALPHA_ART_ID      7742
+#define WM_FALLBACK_LABEL_ALPHA_ART_ID 7742
 
 // Testing: force generated labels even when custom label art exists.
 // Add a setting override later
@@ -1735,14 +1735,11 @@ static int wmDrawFallbackCityLabel(
     FrmImage alphaFrm;
 
     // Temporary images.
-    unsigned char textBuffer[
-        40 * WM_FALLBACK_GLYPH_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
+    unsigned char textBuffer[40 * WM_FALLBACK_GLYPH_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
 
-    unsigned char scaledBuffer[
-        WM_FALLBACK_LABEL_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
+    unsigned char scaledBuffer[WM_FALLBACK_LABEL_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
 
-    unsigned char rotatedBuffer[
-        WM_FALLBACK_LABEL_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
+    unsigned char rotatedBuffer[WM_FALLBACK_LABEL_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
 
     // Validate clipping.
     if (clipTop < 0 || clipBottom < 0
@@ -1789,11 +1786,9 @@ static int wmDrawFallbackCityLabel(
     }
 
     // Calculate the selected background's source position.
-    int backgroundSrcY =
-        backgroundIndex * WM_FALLBACK_LABEL_HEIGHT + clipTop;
+    int backgroundSrcY = backgroundIndex * WM_FALLBACK_LABEL_HEIGHT + clipTop;
 
-    int visibleHeight =
-        WM_FALLBACK_LABEL_HEIGHT - clipTop - clipBottom;
+    int visibleHeight = WM_FALLBACK_LABEL_HEIGHT - clipTop - clipBottom;
 
     // Draw the selected background slice.
     blitBufferToBuffer(
@@ -1887,11 +1882,9 @@ static int wmDrawFallbackCityLabel(
 
         int glyphSourceX = glyphIndex * WM_FALLBACK_GLYPH_WIDTH;
 
-        unsigned char* glyphSource =
-            alphaData + glyphSourceX;
+        unsigned char* glyphSource = alphaData + glyphSourceX;
 
-        unsigned char* glyphDest =
-            textBuffer
+        unsigned char* glyphDest = textBuffer
             + WM_FALLBACK_GLYPH_WIDTH * index
             + 4 * textPitch;
 
@@ -1911,21 +1904,18 @@ static int wmDrawFallbackCityLabel(
         for (int x = 0; x < scaledWidth; x++) {
             int sourceX = (x * textWidth) / scaledWidth;
 
-            unsigned char pixel =
-                textBuffer[y * textPitch + sourceX];
+            unsigned char pixel = textBuffer[y * textPitch + sourceX];
 
-            scaledBuffer[
-                y * WM_FALLBACK_LABEL_WIDTH
-                + scaledLeft + x] = pixel;
+            scaledBuffer[y * WM_FALLBACK_LABEL_WIDTH
+                + scaledLeft + x]
+                = pixel;
         }
     }
 
     // Calculate the stable rotation for this location.
-    int rotationMilliDegrees =
-        wmGetFallbackLabelRotationMilliDegrees(upperName);
+    int rotationMilliDegrees = wmGetFallbackLabelRotationMilliDegrees(upperName);
 
-    float angle =
-        (float)rotationMilliDegrees * (3.14159265f / 180000.0f);
+    float angle = (float)rotationMilliDegrees * (3.14159265f / 180000.0f);
 
     float cosine = cosf(angle);
     float sine = sinf(angle);
@@ -1939,11 +1929,9 @@ static int wmDrawFallbackCityLabel(
             float dx = x - centreX;
             float dy = y - centreY;
 
-            float sourceX =
-                cosine * dx + sine * dy + centreX;
+            float sourceX = cosine * dx + sine * dy + centreX;
 
-            float sourceY =
-                -sine * dx + cosine * dy + centreY;
+            float sourceY = -sine * dx + cosine * dy + centreY;
 
             if (sourceX < 0.0f
                 || sourceX >= WM_FALLBACK_LABEL_WIDTH
@@ -1963,23 +1951,18 @@ static int wmDrawFallbackCityLabel(
                 sy = WM_FALLBACK_LABEL_HEIGHT - 1;
             }
 
-            rotatedBuffer[
-                y * WM_FALLBACK_LABEL_WIDTH + x] =
-                scaledBuffer[
-                    sy * WM_FALLBACK_LABEL_WIDTH + sx];
+            rotatedBuffer[y * WM_FALLBACK_LABEL_WIDTH + x] = scaledBuffer[sy * WM_FALLBACK_LABEL_WIDTH + sx];
         }
     }
 
     // Place the rotated lettering over the background.
     for (int y = clipTop;
-        y < WM_FALLBACK_LABEL_HEIGHT - clipBottom;
-        y++) {
+         y < WM_FALLBACK_LABEL_HEIGHT - clipBottom;
+         y++) {
 
-        unsigned char* destRow =
-            dest + (y - clipTop) * destPitch;
+        unsigned char* destRow = dest + (y - clipTop) * destPitch;
 
-        unsigned char* sourceRow =
-            rotatedBuffer + y * WM_FALLBACK_LABEL_WIDTH;
+        unsigned char* sourceRow = rotatedBuffer + y * WM_FALLBACK_LABEL_WIDTH;
 
         for (int x = 0; x < WM_FALLBACK_LABEL_WIDTH; x++) {
             if (sourceRow[x] != 0) {
@@ -10351,8 +10334,7 @@ static int wmRefreshTabs()
     }
 
     v30 = wmBkWinBuf + gOffsets.windowWidth * labelY + labelX;
-    v0 = v30 - gOffsets.windowWidth
-        * (wmGenData.tabsOffsetY % gOffsets.destListSpacing);
+    v0 = v30 - gOffsets.windowWidth * (wmGenData.tabsOffsetY % gOffsets.destListSpacing);
 
     v31 = wmGenData.tabsOffsetY / gOffsets.destListSpacing;
 
@@ -10373,7 +10355,8 @@ static int wmRefreshTabs()
                 dst,
                 gOffsets.windowWidth,
                 clipTop,
-                0) != 0) {
+                0)
+            != 0) {
             return -1;
         }
     }
@@ -10392,7 +10375,8 @@ static int wmRefreshTabs()
                     v13,
                     gOffsets.windowWidth,
                     0,
-                    0) != 0) {
+                    0)
+                != 0) {
                 return -1;
             }
         }
@@ -10409,7 +10393,8 @@ static int wmRefreshTabs()
                 v13,
                 gOffsets.windowWidth,
                 0,
-                5) != 0) {
+                5)
+            != 0) {
             return -1;
         }
     }
@@ -10456,11 +10441,11 @@ static int wmMakeTabsLabelList(int** quickDestinationsPtr, int* quickDestination
 
     // No generated labels for small cities and Primitive Tribe and Abbey
     for (int index = 0; index < wmMaxAreaNum; index++) {
-            if (wmAreaIsKnown(wmAreaInfoList[index].areaId)
-    && wmAreaInfoList[index].size != CITY_SIZE_SMALL
-    && !(settings.enhancements.strict_vanilla
-        && (wmAreaInfoList[index].areaId == 17
-            || wmAreaInfoList[index].areaId == 18))) {
+        if (wmAreaIsKnown(wmAreaInfoList[index].areaId)
+            && wmAreaInfoList[index].size != CITY_SIZE_SMALL
+            && !(settings.enhancements.strict_vanilla
+                && (wmAreaInfoList[index].areaId == 17
+                    || wmAreaInfoList[index].areaId == 18))) {
             quickDestinationsLength++;
             *quickDestinationsLengthPtr = quickDestinationsLength;
 
