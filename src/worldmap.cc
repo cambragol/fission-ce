@@ -115,6 +115,25 @@ namespace fallout {
 #define WM_VIEW_WIDTH (450)
 #define WM_VIEW_HEIGHT (443)
 
+// Generated 'Fallback' worldmap location labels
+#define WM_FALLBACK_LABEL_WIDTH       82
+#define WM_FALLBACK_LABEL_HEIGHT      18
+
+#define WM_FALLBACK_GLYPH_WIDTH       8
+#define WM_FALLBACK_GLYPH_HEIGHT      10
+#define WM_FALLBACK_GLYPH_COUNT       37
+
+#define WM_FALLBACK_LABEL_BACKGROUND_COUNT 10
+
+#define WM_FALLBACK_LABEL_BACKGROUND_ART_ID 6436
+#define WM_FALLBACK_LABEL_ALPHA_ART_ID      7742
+
+// Testing: force generated labels even when custom label art exists.
+#define WM_FORCE_FALLBACK_LABELS 1
+
+// Number of destinations supported by one 480-pixel town label scroller background.
+static const int WM_TABS_DESTINATIONS_PER_SECTION = 18;
+
 typedef enum EncounterFormationType {
     ENCOUNTER_FORMATION_TYPE_SURROUNDING,
     ENCOUNTER_FORMATION_TYPE_STRAIGHT_LINE,
@@ -1647,6 +1666,379 @@ static void wmBlitCityLabel(FrmImage& labelFrm, CityInfo* city,
         labelFrm.getData() + labelFrm.getWidth() * srcY,
         labelFrm.getWidth(), srcH, labelFrm.getWidth(),
         dest, destPitch);
+}
+
+static void wmUppercaseLabelName(const char* source, char* dest, int destSize)
+{
+    int index = 0;
+
+    if (destSize <= 0) {
+        return;
+    }
+
+    while (source[index] != '\0' && index < destSize - 1) {
+        dest[index] = (char)toupper((unsigned char)source[index]);
+        index++;
+    }
+
+    dest[index] = '\0';
+}
+
+// Give each location name a deterministic rotation between -1.5 and +1.5 degrees.
+static int wmGetFallbackLabelRotationMilliDegrees(const char* name)
+{
+    uint32_t hash = 2166136261u;
+
+    while (*name != '\0') {
+        hash ^= (uint8_t)(*name);
+        hash *= 16777619u;
+        name++;
+    }
+
+    return (int)(hash % 3001u) - 1500;
+}
+
+// Select one of the ten backgrounds using a deterministic name hash.
+static int wmGetFallbackLabelBackground(const char* name)
+{
+    uint32_t hash = 0;
+
+    while (*name != '\0') {
+        hash = (hash * 31) + (uint8_t)(*name);
+        name++;
+    }
+
+    return hash % WM_FALLBACK_LABEL_BACKGROUND_COUNT;
+}
+
+// Draw a generated location label.
+// Completed letering is horizontally compressed if necessary,
+// then rotated slightly around the centre of the label.
+static int wmDrawFallbackCityLabel(
+    CityInfo* city,
+    unsigned char* dest,
+    int destPitch,
+    int clipTop,
+    int clipBottom)
+{
+    char areaName[41];
+    char upperName[41];
+    char displayName[41];
+
+    int nameLength;
+    int textWidth;
+    int scaledWidth;
+    int scaledLeft;
+
+    FrmImage backgroundFrm;
+    FrmImage alphaFrm;
+
+    // Temporary images.
+    unsigned char textBuffer[
+        40 * WM_FALLBACK_GLYPH_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
+
+    unsigned char scaledBuffer[
+        WM_FALLBACK_LABEL_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
+
+    unsigned char rotatedBuffer[
+        WM_FALLBACK_LABEL_WIDTH * WM_FALLBACK_LABEL_HEIGHT];
+
+    // Validate clipping.
+    if (clipTop < 0 || clipBottom < 0
+        || clipTop + clipBottom >= WM_FALLBACK_LABEL_HEIGHT) {
+        return -1;
+    }
+
+    // Get the actual location name.
+    wmGetAreaName(city, areaName);
+    areaName[39] = '\0';
+
+    // Convret the complete name to uppercase.
+    wmUppercaseLabelName(areaName, upperName, sizeof(upperName));
+
+    // Choose the background.
+    int backgroundIndex = wmGetFallbackLabelBackground(upperName);
+
+    // Prepare the final displayed name.
+    nameLength = (int)strlen(upperName);
+
+    if (nameLength > 39) {
+        nameLength = 39;
+    }
+
+    memcpy(displayName, upperName, nameLength);
+    displayName[nameLength] = '\0';
+
+    // Load the combined background image.
+    int backgroundFid = buildFid(
+        OBJ_TYPE_INTERFACE,
+        WM_FALLBACK_LABEL_BACKGROUND_ART_ID,
+        0, 0, 0);
+
+    if (!backgroundFrm.lock(backgroundFid)) {
+        return -1;
+    }
+
+    // Verify the background image.
+    if (backgroundFrm.getWidth() < WM_FALLBACK_LABEL_WIDTH
+        || backgroundFrm.getHeight()
+            < WM_FALLBACK_LABEL_HEIGHT * WM_FALLBACK_LABEL_BACKGROUND_COUNT) {
+        backgroundFrm.unlock();
+        return -1;
+    }
+
+    // Calculate the selected background's source position.
+    int backgroundSrcY =
+        backgroundIndex * WM_FALLBACK_LABEL_HEIGHT + clipTop;
+
+    int visibleHeight =
+        WM_FALLBACK_LABEL_HEIGHT - clipTop - clipBottom;
+
+    // Draw the selected background slice.
+    blitBufferToBuffer(
+        backgroundFrm.getData()
+            + backgroundSrcY * backgroundFrm.getWidth(),
+        WM_FALLBACK_LABEL_WIDTH,
+        visibleHeight,
+        backgroundFrm.getWidth(),
+        dest,
+        destPitch);
+
+    backgroundFrm.unlock();
+
+    if (nameLength <= 0) {
+        return 0;
+    }
+
+    // Measure the complete name.
+    textWidth = nameLength * WM_FALLBACK_GLYPH_WIDTH;
+
+    // Try a slight horizontal squeeze before shortening the name.
+    if (textWidth > WM_FALLBACK_LABEL_WIDTH) {
+        float scale = (float)WM_FALLBACK_LABEL_WIDTH / (float)textWidth;
+
+        if (scale < 0.92f) {
+            memcpy(displayName, upperName, 9);
+            displayName[9] = '-';
+            displayName[10] = '\0';
+
+            nameLength = 10;
+            textWidth = nameLength * WM_FALLBACK_GLYPH_WIDTH;
+        }
+    }
+
+    // Determine the final lettering width.
+    scaledWidth = textWidth;
+
+    if (scaledWidth > WM_FALLBACK_LABEL_WIDTH) {
+        scaledWidth = WM_FALLBACK_LABEL_WIDTH;
+    }
+
+    scaledLeft = (WM_FALLBACK_LABEL_WIDTH - scaledWidth) / 2;
+
+    int alphaFid = buildFid(
+        OBJ_TYPE_INTERFACE,
+        WM_FALLBACK_LABEL_ALPHA_ART_ID,
+        0, 0, 0);
+
+    if (!alphaFrm.lock(alphaFid)) {
+        return -1;
+    }
+
+    // Verify dimensions.
+    if (alphaFrm.getWidth()
+            < WM_FALLBACK_GLYPH_WIDTH * WM_FALLBACK_GLYPH_COUNT
+        || alphaFrm.getHeight() < WM_FALLBACK_GLYPH_HEIGHT) {
+        alphaFrm.unlock();
+        return -1;
+    }
+
+    unsigned char* alphaData = alphaFrm.getData();
+    int alphaPitch = alphaFrm.getWidth();
+
+    // Clear the temporary images.
+    memset(textBuffer, 0, sizeof(textBuffer));
+    memset(scaledBuffer, 0, sizeof(scaledBuffer));
+    memset(rotatedBuffer, 0, sizeof(rotatedBuffer));
+
+    // The source text image is exactly as wide as the complete name.
+    int textPitch = textWidth;
+
+    // Draw the complete name into the temporary image.
+    for (int index = 0; index < nameLength; index++) {
+        char ch = displayName[index];
+        int glyphIndex = -1;
+
+        if (ch >= 'A' && ch <= 'Z') {
+            glyphIndex = ch - 'A';
+        } else if (ch == '-') {
+            glyphIndex = 26;
+        } else if (ch >= '0' && ch <= '9') {
+            glyphIndex = 27 + (ch - '0');
+        }
+
+        // Spaces and unsupported characters remain blank,
+        // but still occupy their normal character position.
+        // Shorten spaces?
+        if (glyphIndex < 0) {
+            continue;
+        }
+
+        int glyphSourceX = glyphIndex * WM_FALLBACK_GLYPH_WIDTH;
+
+        unsigned char* glyphSource =
+            alphaData + glyphSourceX;
+
+        unsigned char* glyphDest =
+            textBuffer
+            + WM_FALLBACK_GLYPH_WIDTH * index
+            + 4 * textPitch;
+
+        blitBufferToBufferTrans(
+            glyphSource,
+            WM_FALLBACK_GLYPH_WIDTH,
+            WM_FALLBACK_GLYPH_HEIGHT,
+            alphaPitch,
+            glyphDest,
+            textPitch);
+    }
+
+    // Horizontally scale the lettering into the label-sized image.
+    // If the text already fits, this simply centres it.
+    // If it is slightly too wide, it is compressed.
+    for (int y = 0; y < WM_FALLBACK_LABEL_HEIGHT; y++) {
+        for (int x = 0; x < scaledWidth; x++) {
+            int sourceX = (x * textWidth) / scaledWidth;
+
+            unsigned char pixel =
+                textBuffer[y * textPitch + sourceX];
+
+            scaledBuffer[
+                y * WM_FALLBACK_LABEL_WIDTH
+                + scaledLeft + x] = pixel;
+        }
+    }
+
+    // Calculate the stable rotation for this location.
+    int rotationMilliDegrees =
+        wmGetFallbackLabelRotationMilliDegrees(upperName);
+
+    float angle =
+        (float)rotationMilliDegrees * (3.14159265f / 180000.0f);
+
+    float cosine = cosf(angle);
+    float sine = sinf(angle);
+
+    // Rotate the complete lettering around the label centre.
+    float centreX = (WM_FALLBACK_LABEL_WIDTH - 1) * 0.5f;
+    float centreY = (WM_FALLBACK_LABEL_HEIGHT - 1) * 0.5f;
+
+    for (int y = 0; y < WM_FALLBACK_LABEL_HEIGHT; y++) {
+        for (int x = 0; x < WM_FALLBACK_LABEL_WIDTH; x++) {
+            float dx = x - centreX;
+            float dy = y - centreY;
+
+            float sourceX =
+                cosine * dx + sine * dy + centreX;
+
+            float sourceY =
+                -sine * dx + cosine * dy + centreY;
+
+            if (sourceX < 0.0f
+                || sourceX >= WM_FALLBACK_LABEL_WIDTH
+                || sourceY < 0.0f
+                || sourceY >= WM_FALLBACK_LABEL_HEIGHT) {
+                continue;
+            }
+
+            int sx = (int)(sourceX + 0.5f);
+            int sy = (int)(sourceY + 0.5f);
+
+            if (sx >= WM_FALLBACK_LABEL_WIDTH) {
+                sx = WM_FALLBACK_LABEL_WIDTH - 1;
+            }
+
+            if (sy >= WM_FALLBACK_LABEL_HEIGHT) {
+                sy = WM_FALLBACK_LABEL_HEIGHT - 1;
+            }
+
+            rotatedBuffer[
+                y * WM_FALLBACK_LABEL_WIDTH + x] =
+                scaledBuffer[
+                    sy * WM_FALLBACK_LABEL_WIDTH + sx];
+        }
+    }
+
+    // Place the rotated lettering over the background.
+    for (int y = clipTop;
+        y < WM_FALLBACK_LABEL_HEIGHT - clipBottom;
+        y++) {
+
+        unsigned char* destRow =
+            dest + (y - clipTop) * destPitch;
+
+        unsigned char* sourceRow =
+            rotatedBuffer + y * WM_FALLBACK_LABEL_WIDTH;
+
+        for (int x = 0; x < WM_FALLBACK_LABEL_WIDTH; x++) {
+            if (sourceRow[x] != 0) {
+                destRow[x] = sourceRow[x];
+            }
+        }
+    }
+
+    alphaFrm.unlock();
+
+    return 0;
+}
+
+// Draw a location label.
+static int wmDrawCityLabel(
+    CityInfo* city,
+    unsigned char* dest,
+    int destPitch,
+    int clipTop,
+    int clipBottom)
+{
+#if WM_FORCE_FALLBACK_LABELS
+
+    return wmDrawFallbackCityLabel(
+        city,
+        dest,
+        destPitch,
+        clipTop,
+        clipBottom);
+
+#else
+
+    // Try custom artwork first.
+    if (city->labelFid != -1) {
+        FrmImage labelFrm;
+
+        if (labelFrm.lock(city->labelFid)) {
+            wmBlitCityLabel(
+                labelFrm,
+                city,
+                dest,
+                destPitch,
+                clipTop,
+                clipBottom);
+
+            labelFrm.unlock();
+
+            return 0;
+        }
+    }
+
+    // No custom artwork, or custom artwork could not be loaded.
+    return wmDrawFallbackCityLabel(
+        city,
+        dest,
+        destPitch,
+        clipTop,
+        clipBottom);
+
+#endif
 }
 
 // 0x4BCE00
@@ -3808,6 +4200,8 @@ static void wmAreaInitFromConfig(CityInfo* city, Config* config, const char* sec
     }
 
     // Optional field: townmap_label_art_idx
+    // Locations without townmap_label_art_idx use generated labels.
+    city->labelFid = -1;
     if (configGetInt(config, section, "townmap_label_art_idx", &num)) {
         if (num != -1) {
             num = buildFid(OBJ_TYPE_INTERFACE, num, 0, 0, 0);
@@ -7612,21 +8006,111 @@ static void wmPartyWalkingStep()
     }
 }
 
-// 0x4C219C
+// Calculate how many copies of the original background are needed.
+static int wmTabsGetBackgroundSectionCount()
+{
+    int sections = (wmLabelCount + WM_TABS_DESTINATIONS_PER_SECTION - 1)
+        / WM_TABS_DESTINATIONS_PER_SECTION;
+
+    // Always retain at least the original background.
+    if (sections < 1) {
+        sections = 1;
+    }
+
+    return sections;
+}
+
+// Calculate the total virtual height of the repeated background.
+static int wmTabsGetBackgroundHeight()
+{
+    return wmGenData.tabsBackgroundFrmImage.getHeight()
+        * wmTabsGetBackgroundSectionCount();
+}
+
+// Calculate the maximum scroll position using the extended height.
+static int wmTabsGetMaxScrollOffset()
+{
+    int maxOffset = wmTabsGetBackgroundHeight() - 230;
+
+    if (maxOffset < 0) {
+        maxOffset = 0;
+    }
+
+    return maxOffset;
+}
+
+// Draw the 119x178 visible background window.
+static int wmBlitTabsBackground()
+{
+    unsigned char* src = wmGenData.tabsBackgroundFrmImage.getData();
+
+    int imageWidth = wmGenData.tabsBackgroundFrmImage.getWidth();
+    int imageHeight = wmGenData.tabsBackgroundFrmImage.getHeight();
+
+    if (src == nullptr || imageWidth < 128 || imageHeight <= 0) {
+        return -1;
+    }
+
+    // Preserve the original 27-pixel top offset, then apply scrolling.
+    int startY = (27 + wmGenData.tabsOffsetY) % imageHeight;
+
+    int firstHeight = imageHeight - startY;
+
+    if (firstHeight > 178) {
+        firstHeight = 178;
+    }
+
+    unsigned char* dst = wmBkWinBuf
+        + gOffsets.windowWidth * gOffsets.scrollAreaY
+        + gOffsets.scrollAreaX;
+
+    // Draw the first section, starting at the current vertical position.
+    blitBufferToBufferTrans(
+        src + imageWidth * startY + 9,
+        119,
+        firstHeight,
+        imageWidth,
+        dst,
+        gOffsets.windowWidth);
+
+    // If necessary, continue drawing from the top of the original image.
+    if (firstHeight < 178) {
+        int remainingHeight = 178 - firstHeight;
+
+        blitBufferToBufferTrans(
+            src + 9,
+            119,
+            remainingHeight,
+            imageWidth,
+            dst + gOffsets.windowWidth * firstHeight,
+            gOffsets.windowWidth);
+    }
+
+    return 0;
+}
+
 static void wmInterfaceScrollTabsStart(int delta)
 {
     if (!wmElements()->hasTownTabs || !wmElements()->hasScrollButtons) return;
 
+    int maxScrollOffset = wmTabsGetMaxScrollOffset();
+
     // SFALL: Fix world map cities list scrolling bug that might leave buttons
     // in the disabled state.
     if (delta >= 0) {
-        if (wmGenData.tabsOffsetY < wmGenData.tabsBackgroundFrmImage.getHeight() - 230) {
-            wmGenData.oldTabsOffsetY = std::min(wmGenData.tabsOffsetY + delta, wmGenData.tabsBackgroundFrmImage.getHeight() - 230);
+        if (wmGenData.tabsOffsetY < maxScrollOffset) {
+            wmGenData.oldTabsOffsetY = std::min(
+                wmGenData.tabsOffsetY + delta,
+                maxScrollOffset);
+
             wmGenData.tabsScrollingDelta = delta;
         }
     } else {
         if (wmGenData.tabsOffsetY > 0) {
-            wmGenData.oldTabsOffsetY = std::max(wmGenData.tabsOffsetY + delta, 0);
+            wmGenData.oldTabsOffsetY = std::max(
+                wmGenData.tabsOffsetY + delta,
+                0);
+
             wmGenData.tabsScrollingDelta = delta;
         }
     }
@@ -9854,76 +10338,89 @@ static int wmRefreshTabs()
     unsigned char* v0;
     int v31;
     CityInfo* city;
-    int v10;
-    unsigned char* v11;
-    unsigned char* v12;
-    int v32;
     unsigned char* v13;
-    FrmImage labelFrm;
 
-    // Calculate label position based on configurable offsets
-    int labelX = gOffsets.destListX + 22; // 508 + 22 = 530
-    int labelY = gOffsets.destListFirstY; // 138
+    // Calculate label position based on interface offsets.
+    int labelX = gOffsets.destListX + 22;
+    int labelY = gOffsets.destListFirstY;
 
-    // Skip first empty tab (original code does this in the `wmInterfaceInit`)
-    unsigned char* src = wmGenData.tabsBackgroundFrmImage.getData() + wmGenData.tabsBackgroundFrmImage.getWidth() * 27;
-    blitBufferToBufferTrans(src + wmGenData.tabsBackgroundFrmImage.getWidth() * wmGenData.tabsOffsetY + 9,
-        119,
-        178,
-        wmGenData.tabsBackgroundFrmImage.getWidth(),
-        wmBkWinBuf + gOffsets.windowWidth * gOffsets.scrollAreaY + gOffsets.scrollAreaX,
-        gOffsets.windowWidth);
+    // Draw the repeated background.
+    if (wmBlitTabsBackground() != 0) {
+        return -1;
+    }
 
     v30 = wmBkWinBuf + gOffsets.windowWidth * labelY + labelX;
-    v0 = v30 - gOffsets.windowWidth * (wmGenData.tabsOffsetY % gOffsets.destListSpacing);
+    v0 = v30 - gOffsets.windowWidth
+        * (wmGenData.tabsOffsetY % gOffsets.destListSpacing);
+
     v31 = wmGenData.tabsOffsetY / gOffsets.destListSpacing;
 
     // Top-clipped row.
     if (v31 < wmLabelCount) {
         city = &(wmAreaInfoList[wmLabelList[v31]]);
-        if (city->labelFid != -1) {
-            if (!labelFrm.lock(city->labelFid)) return -1;
 
-            int clipTop = wmGenData.tabsOffsetY % gOffsets.destListSpacing;
-            unsigned char* dst = v0;
-            if (dst < v30 - gOffsets.windowWidth) {
-                dst = v30 - gOffsets.windowWidth;
-            }
-            wmBlitCityLabel(labelFrm, city, dst, gOffsets.windowWidth, clipTop, 0);
-            labelFrm.unlock();
+        int clipTop = wmGenData.tabsOffsetY % gOffsets.destListSpacing;
+
+        unsigned char* dst = v0;
+
+        if (dst < v30 - gOffsets.windowWidth) {
+            dst = v30 - gOffsets.windowWidth;
+        }
+
+        if (wmDrawCityLabel(
+                city,
+                dst,
+                gOffsets.windowWidth,
+                clipTop,
+                0) != 0) {
+            return -1;
         }
     }
 
     // Middle rows.
     v13 = v0 + gOffsets.windowWidth * gOffsets.destListSpacing;
-    v32 = v31 + 6;
+
+    int v32 = v31 + 6;
+
     for (int v14 = v31 + 1; v14 < v32; v14++) {
         if (v14 < wmLabelCount) {
             city = &(wmAreaInfoList[wmLabelList[v14]]);
-            if (city->labelFid != -1) {
-                if (!labelFrm.lock(city->labelFid)) return -1;
-                wmBlitCityLabel(labelFrm, city, v13, gOffsets.windowWidth, 0, 0);
-                labelFrm.unlock();
+
+            if (wmDrawCityLabel(
+                    city,
+                    v13,
+                    gOffsets.windowWidth,
+                    0,
+                    0) != 0) {
+                return -1;
             }
         }
+
         v13 += gOffsets.windowWidth * gOffsets.destListSpacing;
     }
 
     // Bottom-clipped row.
     if (v31 + 6 < wmLabelCount) {
         city = &(wmAreaInfoList[wmLabelList[v31 + 6]]);
-        if (city->labelFid != -1) {
-            if (!labelFrm.lock(city->labelFid)) return -1;
-            wmBlitCityLabel(labelFrm, city, v13, gOffsets.windowWidth, 0, 5);
-            labelFrm.unlock();
+
+        if (wmDrawCityLabel(
+                city,
+                v13,
+                gOffsets.windowWidth,
+                0,
+                5) != 0) {
+            return -1;
         }
     }
 
-    blitBufferToBufferTrans(wmGenData.tabsBorderFrmImage.getData(),
+    // Draw fixed border.
+    blitBufferToBufferTrans(
+        wmGenData.tabsBorderFrmImage.getData(),
         119,
         178,
         119,
-        wmBkWinBuf + gOffsets.windowWidth * gOffsets.scrollAreaY + gOffsets.scrollAreaX,
+        wmBkWinBuf + gOffsets.windowWidth * gOffsets.scrollAreaY
+            + gOffsets.scrollAreaX,
         gOffsets.windowWidth);
 
     return 0;
@@ -9956,7 +10453,11 @@ static int wmMakeTabsLabelList(int** quickDestinationsPtr, int* quickDestination
 
     int quickDestinationsLength = *quickDestinationsLengthPtr;
     for (int index = 0; index < wmMaxAreaNum; index++) {
-        if (wmAreaIsKnown(wmAreaInfoList[index].areaId) && wmAreaInfoList[index].labelFid != -1) {
+            if (wmAreaIsKnown(wmAreaInfoList[index].areaId)
+    && wmAreaInfoList[index].size != CITY_SIZE_SMALL
+    && !(settings.enhancements.strict_vanilla
+        && (wmAreaInfoList[index].areaId == 17
+            || wmAreaInfoList[index].areaId == 18))) {
             quickDestinationsLength++;
             *quickDestinationsLengthPtr = quickDestinationsLength;
 
