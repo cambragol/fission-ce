@@ -10452,6 +10452,8 @@ static int wmMakeTabsLabelList(int** quickDestinationsPtr, int* quickDestination
     }
 
     int quickDestinationsLength = *quickDestinationsLengthPtr;
+    
+    // No generated labels for small cities and Primitive Tribe and Abbey
     for (int index = 0; index < wmMaxAreaNum; index++) {
             if (wmAreaIsKnown(wmAreaInfoList[index].areaId)
     && wmAreaInfoList[index].size != CITY_SIZE_SMALL
