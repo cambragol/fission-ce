@@ -102,7 +102,7 @@ bool sfall_gl_vars_store(const char* key, int value)
     // The key's bytes may be at any address (script strings, literals):
     // read them unaligned, as an 8-byte load faults there on 32-bit ARM.
     uint64_t numericKey;
-    memcpy(&numericKey, key, sizeof(numericKey));    
+    memcpy(&numericKey, key, sizeof(numericKey));
     return sfall_gl_vars_store(numericKey, value);
 }
 
