@@ -129,7 +129,8 @@ namespace fallout {
 #define WM_FALLBACK_LABEL_ALPHA_ART_ID      7742
 
 // Testing: force generated labels even when custom label art exists.
-#define WM_FORCE_FALLBACK_LABELS 1
+// Add a setting override later
+#define WM_FORCE_FALLBACK_LABELS 0
 
 // Number of destinations supported by one 480-pixel town label scroller background.
 static const int WM_TABS_DESTINATIONS_PER_SECTION = 18;
@@ -10452,7 +10453,7 @@ static int wmMakeTabsLabelList(int** quickDestinationsPtr, int* quickDestination
     }
 
     int quickDestinationsLength = *quickDestinationsLengthPtr;
-    
+
     // No generated labels for small cities and Primitive Tribe and Abbey
     for (int index = 0; index < wmMaxAreaNum; index++) {
             if (wmAreaIsKnown(wmAreaInfoList[index].areaId)
