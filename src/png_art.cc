@@ -558,8 +558,8 @@ int pngReadArt(const char* pngPath, unsigned char* data, int dataSize,
     }
 
     if (!pngValidateInheritedFrameDimensions(
-        pngPath, frames, rotations, frameW, frameH,
-        frm.valid ? &frm : nullptr)) {
+            pngPath, frames, rotations, frameW, frameH,
+            frm.valid ? &frm : nullptr)) {
         stbi_image_free(pixels);
         return -1;
     }

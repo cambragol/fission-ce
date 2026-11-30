@@ -3388,9 +3388,11 @@ static int artCacheReadDataImpl(int fid, int* sizePtr, unsigned char* data)
 
         // Try loading the PNG override first.
         if (pngGetArtSize(artFileName, meta, inheritFrom,
-                &expectedSize) == 0) {
+                &expectedSize)
+            == 0) {
             if (pngReadArt(artFileName, data, expectedSize,
-                    meta, inheritFrom) == 0) {
+                    meta, inheritFrom)
+                == 0) {
                 *sizePtr = artGetDataSize((Art*)data);
                 return 0;
             }
