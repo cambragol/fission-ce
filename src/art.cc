@@ -3278,7 +3278,31 @@ static const char* artGetInheritPathForFid(int fid)
     return nullptr;
 }
 
-// 0x419A78
+// Gets the data size of an inherited FRM file.
+// Returns 0 on success, -1 if the FRM cannot be opened or read.
+static int artGetInheritedFrmSize(const char* frmPath, int* sizePtr)
+{
+    if (frmPath == nullptr || sizePtr == nullptr) {
+        return -1;
+    }
+
+    File* stream = fileOpen(frmPath, "rb");
+    if (stream == nullptr) {
+        return -1;
+    }
+
+    Art art;
+    int result = -1;
+
+    if (artReadHeader(&art, stream) == 0) {
+        *sizePtr = artGetDataSize(&art);
+        result = 0;
+    }
+
+    fileClose(stream);
+    return result;
+}
+
 static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
 {
     int result = -1;
@@ -3288,17 +3312,27 @@ static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
         return result;
     }
 
-    // PNG path: defer size computation to the PNG loader, which may inherit
-    // metadata (frame count, fps, etc.) from a vanilla FRM.
+    // PNG path.
     if (artPathEndsWith(artFilePath, ".png")) {
         const PngArtMeta* meta = artGetModMetaForFid(fid);
         const char* inheritFrom = artGetInheritPathForFid(fid);
+
         int size = 0;
+
+        // Normal PNG loading.
         if (pngGetArtSize(artFilePath, meta, inheritFrom, &size) == 0) {
             *sizePtr = size;
-            result = 0;
+            return 0;
         }
-        return result;
+
+        // Invalid PNG override: fall back to its inherited FRM.
+        if (inheritFrom != nullptr
+            && artGetInheritedFrmSize(inheritFrom, &size) == 0) {
+            *sizePtr = size;
+            return 0;
+        }
+
+        return -1;
     }
 
     // FRM path (original behavior).
@@ -3306,14 +3340,16 @@ static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
     File* stream = nullptr;
 
     if (gArtLanguageInitialized) {
-        // Skip past "art/" to get the relative path within art directory
+        // Skip past "art/" to get the relative path within art directory.
         const char* relativePath = artFilePath;
-        if (strncmp(artFilePath, "art/", 4) == 0 || strncmp(artFilePath, "art\\", 4) == 0) {
+        if (strncmp(artFilePath, "art/", 4) == 0
+            || strncmp(artFilePath, "art\\", 4) == 0) {
             relativePath = artFilePath + 4;
         }
 
         char localizedPath[COMPAT_MAX_PATH];
-        snprintf(localizedPath, sizeof(localizedPath), "art\\%s\\%s", gArtLanguage, relativePath);
+        snprintf(localizedPath, sizeof(localizedPath),
+            "art\\%s\\%s", gArtLanguage, relativePath);
 
         stream = fileOpen(localizedPath, "rb");
     }
@@ -3334,7 +3370,6 @@ static int artCacheGetFileSizeImpl(int fid, int* sizePtr)
     return result;
 }
 
-// 0x419B78
 static int artCacheReadDataImpl(int fid, int* sizePtr, unsigned char* data)
 {
     int result = -1;
@@ -3344,36 +3379,46 @@ static int artCacheReadDataImpl(int fid, int* sizePtr, unsigned char* data)
         return result;
     }
 
-    // PNG path: hand off to the PNG loader. The cache system already
-    // allocated `data` to the size reported by artCacheGetFileSizeImpl, so
-    // we re-query that size for a bounds check inside pngReadArt.
+    // PNG path.
     if (artPathEndsWith(artFileName, ".png")) {
         const PngArtMeta* meta = artGetModMetaForFid(fid);
         const char* inheritFrom = artGetInheritPathForFid(fid);
 
         int expectedSize = 0;
-        if (pngGetArtSize(artFileName, meta, inheritFrom, &expectedSize) != 0) {
-            return result;
+
+        // Try loading the PNG override first.
+        if (pngGetArtSize(artFileName, meta, inheritFrom,
+                &expectedSize) == 0) {
+            if (pngReadArt(artFileName, data, expectedSize,
+                    meta, inheritFrom) == 0) {
+                *sizePtr = artGetDataSize((Art*)data);
+                return 0;
+            }
         }
 
-        if (pngReadArt(artFileName, data, expectedSize, meta, inheritFrom) == 0) {
+        // PNG rejected or failed to load: use the inherited FRM.
+        if (inheritFrom != nullptr && artRead(inheritFrom, data) == 0) {
             *sizePtr = artGetDataSize((Art*)data);
-            result = 0;
+            return 0;
         }
-        return result;
+
+        return -1;
     }
 
     // FRM path (original behavior).
     bool loaded = false;
+
     if (gArtLanguageInitialized) {
-        // Skip past "art/" to get the relative path within art directory
+        // Skip past "art/" to get the relative path within art directory.
         const char* relativePath = artFileName;
-        if (strncmp(artFileName, "art/", 4) == 0 || strncmp(artFileName, "art\\", 4) == 0) {
+        if (strncmp(artFileName, "art/", 4) == 0
+            || strncmp(artFileName, "art\\", 4) == 0) {
             relativePath = artFileName + 4;
         }
 
         char localizedPath[COMPAT_MAX_PATH];
-        snprintf(localizedPath, sizeof(localizedPath), "art\\%s\\%s", gArtLanguage, relativePath);
+        snprintf(localizedPath, sizeof(localizedPath),
+            "art\\%s\\%s", gArtLanguage, relativePath);
 
         if (artRead(localizedPath, data) == 0) {
             loaded = true;
