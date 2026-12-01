@@ -2670,6 +2670,12 @@ int _art_get_code(int animation, int weaponType, char* weaponCodePtr, char* anim
     return 0;
 }
 
+static bool artPathExists(const char* path)
+{
+    int fileSize;
+    return dbGetFileSize(path, &fileSize) != -1;
+}
+
 // 0x419428
 char* artBuildFilePath(int fid)
 {
@@ -2825,6 +2831,69 @@ char* artBuildFilePath(int fid)
                     debugPrint("Path too long: %s", basePath);
                     return nullptr;
                 }
+            }
+        }
+
+        // IS_FALLOUT_1() interface art override.
+        // Preserve the normal art index, but prefer files in the Fallout 1 folder.
+        // PNG is preferred over FRM, just as with the normal PNG override system.
+        if (objectType == OBJ_TYPE_INTERFACE && IS_FALLOUT_1()) {
+            char f1PngPath[COMPAT_MAX_PATH];
+            char f1FrmPath[COMPAT_MAX_PATH];
+            char f1FallbackPath[COMPAT_MAX_PATH];
+            char f1FileName[FILENAME_LENGTH];
+            char* extension;
+
+            // Start with the filename currently selected by the art system.
+            strncpy(f1FileName, fileName, sizeof(f1FileName) - 1);
+            f1FileName[sizeof(f1FileName) - 1] = '\0';
+
+            // Remove its extension so we can check both formats.
+            extension = strrchr(f1FileName, '.');
+            if (extension != NULL) {
+                *extension = '\0';
+            }
+
+            // Build both possible Fallout 1 paths.
+            snprintf(f1PngPath, sizeof(f1PngPath),
+                "%sart\\%s\\fallout1\\%s.png",
+                _cd_path_base,
+                gArtListDescriptions[objectType].name,
+                f1FileName);
+
+            snprintf(f1FrmPath, sizeof(f1FrmPath),
+                "%sart\\%s\\fallout1\\%s.frm",
+                _cd_path_base,
+                gArtListDescriptions[objectType].name,
+                f1FileName);
+
+            // Prefer the Fallout 1 PNG.
+            if (artPathExists(f1PngPath)) {
+                // If a matching Fallout 1 FRM exists, use it as the PNG's
+                // inherited frame information.
+                if (artPathExists(f1FrmPath)) {
+                    strncpy(_art_frm_fallback, f1FrmPath,
+                        sizeof(_art_frm_fallback) - 1);
+                    _art_frm_fallback[sizeof(_art_frm_fallback) - 1] = '\0';
+                } else {
+                    // Otherwise retain the normal vanilla FRM fallback.
+                    strncpy(_art_frm_fallback, basePath,
+                        sizeof(_art_frm_fallback) - 1);
+                    _art_frm_fallback[sizeof(_art_frm_fallback) - 1] = '\0';
+
+                    extension = strrchr(_art_frm_fallback, '.');
+                    if (extension != NULL) {
+                        strcpy(extension, ".frm");
+                    }
+                }
+
+                strncpy(basePath, f1PngPath, sizeof(basePath) - 1);
+                basePath[sizeof(basePath) - 1] = '\0';
+            }
+            // Otherwise, use the Fallout 1 FRM if available.
+            else if (artPathExists(f1FrmPath)) {
+                strncpy(basePath, f1FrmPath, sizeof(basePath) - 1);
+                basePath[sizeof(basePath) - 1] = '\0';
             }
         }
 
