@@ -2692,7 +2692,7 @@ char* artBuildFilePath(int fid)
     _art_frm_fallback[0] = '\0';
 
     // Extract FID components
-    int id = artGetIndex(fid); // Use helper function to get actual index
+    int id = artGetIndex(fid);
     int animType = FID_ANIM_TYPE(fid);
     int weaponCode = (fid & 0xF000) >> 12;
     int objectType = FID_TYPE(fid);
@@ -2719,9 +2719,9 @@ char* artBuildFilePath(int fid)
 
         const char* base = gArtListDescriptions[objectType].fileNames + nameOffset;
 
-        // Build the vanilla FRM path first. This becomes the metadata
-        // inheritance source if a PNG override is applied below.
+        // Build the normal direction-specific FRM path.
         char frmPath[COMPAT_MAX_PATH];
+
         if (rotation != 0) {
             snprintf(frmPath, sizeof(frmPath),
                 "%sart\\%s\\%s%c%c.fr%c",
@@ -2736,6 +2736,26 @@ char* artBuildFilePath(int fid)
                 base, animCode, weaponCodeChar);
         }
 
+        // PNG sheets are shared across directions.
+        // Use the rotation-zero FRM as their common metadata source.
+        char inheritFrmPath[COMPAT_MAX_PATH];
+
+        snprintf(inheritFrmPath, sizeof(inheritFrmPath),
+            "%sart\\%s\\%s%c%c.frm",
+            _cd_path_base,
+            gArtListDescriptions[objectType].name,
+            base, animCode, weaponCodeChar);
+
+        // If the base FRM isn't available, retain the directional path.
+        File* inheritProbe = fileOpen(inheritFrmPath, "rb");
+
+        if (inheritProbe != nullptr) {
+            fileClose(inheritProbe);
+        } else {
+            strncpy(inheritFrmPath, frmPath, sizeof(inheritFrmPath) - 1);
+            inheritFrmPath[sizeof(inheritFrmPath) - 1] = '\0';
+        }
+
         // Probe for a data/art/critters/<base><a><w>.png override.
         char pngPath[COMPAT_MAX_PATH];
         snprintf(pngPath, sizeof(pngPath),
@@ -2747,17 +2767,22 @@ char* artBuildFilePath(int fid)
         File* probe = fileOpen(pngPath, "rb");
         if (probe != nullptr) {
             fileClose(probe);
-            strncpy(_art_frm_fallback, frmPath, sizeof(_art_frm_fallback) - 1);
+
+            // Use the shared FRM as the PNG's inheritance source.
+            strncpy(_art_frm_fallback, inheritFrmPath,
+                sizeof(_art_frm_fallback) - 1);
             _art_frm_fallback[sizeof(_art_frm_fallback) - 1] = '\0';
+
             strncpy(_art_name, pngPath, sizeof(_art_name) - 1);
             _art_name[sizeof(_art_name) - 1] = '\0';
             return _art_name;
         }
 
-        // No PNG. Return the FRM path as before.
+        // No PNG. Return the direction-specific FRM path as before.
         strncpy(_art_name, frmPath, sizeof(_art_name) - 1);
         _art_name[sizeof(_art_name) - 1] = '\0';
         return _art_name;
+
     } else if (objectType == OBJ_TYPE_HEAD) { // Heads
         const char* base = gArtListDescriptions[objectType].fileNames + nameOffset;
         char c1 = _head1[animType];
@@ -2766,6 +2791,7 @@ char* artBuildFilePath(int fid)
         // Build the FRM path (same naming logic as before). This becomes
         // the metadata inheritance source if a PNG override is applied.
         char frmPath[COMPAT_MAX_PATH];
+
         if (c2 == 'f') {
             snprintf(frmPath, sizeof(frmPath),
                 "%sart\\%s\\%s%cf%d.frm",
@@ -2802,6 +2828,7 @@ char* artBuildFilePath(int fid)
         strncpy(_art_name, frmPath, sizeof(_art_name) - 1);
         _art_name[sizeof(_art_name) - 1] = '\0';
         return _art_name;
+
     } else { // All other types
         const char* fileName = gArtListDescriptions[objectType].fileNames + nameOffset;
         char basePath[COMPAT_MAX_PATH];
@@ -2907,6 +2934,7 @@ char* artBuildFilePath(int fid)
                 *p = '/';
         }
     }
+
     return _art_name;
 }
 
