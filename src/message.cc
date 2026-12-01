@@ -11,12 +11,12 @@
 
 #include "debug.h"
 #include "memory.h"
+#include "mod_config.h"
 #include "platform_compat.h"
 #include "proto.h"
 #include "proto_types.h"
 #include "random.h"
 #include "settings.h"
-#include "sfall_config.h"
 #include "string_parsers.h"
 #include "window_manager.h"
 
@@ -292,10 +292,13 @@ static int _messageListLoadField(File* file, char* str)
 // message_init
 bool messageListInit(MessageList* messageList)
 {
-    if (messageList != nullptr) {
-        messageList->entries_num = 0;
-        messageList->entries = nullptr;
+    if (messageList == nullptr) {
+        return false;
     }
+
+    messageList->entries_num = 0;
+    messageList->entries = nullptr;
+
     return true;
 }
 

@@ -28,6 +28,8 @@
 #include "map.h"
 #include "memory.h"
 #include "message.h"
+#include "mod_config.h"
+#include "mouse.h"
 #include "object.h"
 #include "party_member.h"
 #include "perk.h"
@@ -38,7 +40,6 @@
 #include "random.h"
 #include "scripts.h"
 #include "settings.h"
-#include "sfall_config.h"
 #include "sfall_global_scripts.h"
 #include "sfall_script_hooks.h"
 #include "skill.h"
@@ -3331,13 +3332,15 @@ static int _combat_turn(Object* obj, bool a2)
                 }
 
                 if (_combat_input() == -1) {
-                    gameUiDisable(1);
-                    gameMouseSetCursor(MOUSE_CURSOR_WAIT_WATCH);
-                    obj->data.critter.combat.damageLastTurn = 0;
-                    interfaceBarEndButtonsRenderRedLights();
-                    _combat_outline_off();
-                    interfaceRenderActionPoints(-1, -1);
-                    interfaceRenderArmorClass(true);
+                    if (_combat_end_due_to_load == 0) {
+                        gameUiDisable(1);
+                        gameMouseSetCursor(MOUSE_CURSOR_WAIT_WATCH);
+                        obj->data.critter.combat.damageLastTurn = 0;
+                        interfaceBarEndButtonsRenderRedLights();
+                        _combat_outline_off();
+                        interfaceRenderActionPoints(-1, -1);
+                        interfaceRenderArmorClass(true);
+                    }
                     _combat_free_move = 0;
                     return -1;
                 }

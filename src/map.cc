@@ -15,6 +15,7 @@
 #include "critter.h"
 #include "cycle.h"
 #include "debug.h"
+#include "display_monitor.h"
 #include "draw.h"
 #include "elevator.h"
 #include "game.h"
@@ -27,8 +28,10 @@
 #include "item.h"
 #include "light.h"
 #include "loadsave.h"
+#include "map_edge.h"
 #include "memory.h"
 #include "message.h"
+#include "mod_config.h"
 #include "object.h"
 #include "palette.h"
 #include "party_member.h"
@@ -39,7 +42,6 @@
 #include "random.h"
 #include "scripts.h"
 #include "settings.h"
-#include "sfall_config.h"
 #include "svga.h"
 #include "text_object.h"
 #include "tile.h"
@@ -74,7 +76,13 @@ static void _square_reset();
 static int _square_load(File* stream, int flags);
 static int mapHeaderWrite(MapHeader* ptr, File* stream);
 static int mapHeaderRead(MapHeader* ptr, File* stream);
-
+static void isoBlitVirtualToWindow(Rect* rect);
+static void isoComputeCrop();
+static int mapFindValidCameraCenter(int startTile);
+static void mapSnapZoomToFitEdg();
+static void isoScrollSmooth();
+static void isoUpdateColMaps();
+static void mapReportZoomIfChanged();
 static void loadModMapMessages();
 
 // 0x50B058
@@ -95,9 +103,6 @@ static const int _map_data_elev_flags[ELEVATION_COUNT] = {
     4,
     8,
 };
-
-// 0x519550
-static unsigned int gIsoWindowScrollTimestamp = 0;
 
 // 0x519554
 static bool gIsoEnabled = false;
@@ -158,8 +163,67 @@ static Rect gIsoWindowRect;
 // 0x631D48
 MessageList gMapMessageList;
 
+MessageList gFissionMessageList;
+
 // 0x631D50
 static unsigned char* gIsoWindowBuffer;
+
+// Zoom ladder. Values chosen so each step is roughly 25%, endpoints land on
+// clean ratios, and the max zoom-out produces an exact 2x1 multiplication.
+static constexpr float gZoomLadder[] = {
+    0.5f,
+    0.625f,
+    0.8f,
+    1.0f,
+    1.25f,
+    1.5f,
+    2.0f,
+};
+static constexpr int gZoomLadderSize = sizeof(gZoomLadder) / sizeof(gZoomLadder[0]);
+
+// Entry 0 defines the virtual buffer size.
+static constexpr int SCROLL_SLACK_X = 32; // one tile step, virtual px
+static constexpr int SCROLL_SLACK_Y = 24;
+static constexpr int SUB_STEP_X = 16; // must divide SLACK evenly
+static constexpr int SUB_STEP_Y = 12;
+static constexpr int SCROLL_INTENT_TIMEOUT_MS = 60;
+
+// Virtual buffer and zoom state.
+static unsigned char* gIsoVirtualBuffer = nullptr;
+static int gIsoVirtualWidth = 0;
+static int gIsoVirtualHeight = 0;
+
+static float gLastReportedZoom = 1.0f;
+static float gIsoZoom = 1.0f;
+static int gIsoCropX = 0;
+static int gIsoCropY = 0;
+static int gIsoCropW = 0;
+static int gIsoCropH = 0;
+
+// Column-map cache. gIsoColMap* fields are the inputs the cache was built for.
+static int* gIsoColMapX = nullptr;
+static int* gIsoColMapY = nullptr;
+static int gIsoColMapW = 0;
+static int gIsoColMapH = 0;
+static int gIsoColMapVirtualW = 0;
+static int gIsoColMapVirtualH = 0;
+static int gIsoColMapCropX = 0;
+static int gIsoColMapCropY = 0;
+
+// Sub-tile scroll offset between tile steps. Magnitude < SCROLL_SLACK.
+static int gIsoSubOffsetX = 0;
+static int gIsoSubOffsetY = 0;
+static int gIsoColMapSubX = 0;
+static int gIsoColMapSubY = 0;
+
+// Scroll intent, set by mapScroll() and cleared by the ticker on timeout.
+static int gIsoScrollIntentX = 0;
+static int gIsoScrollIntentY = 0;
+static unsigned int gIsoScrollIntentTick = 0;
+
+// Mac specific pinch globals
+static float gPinchAccum = 0.0f;
+static unsigned int gPinchLastTick = 0;
 
 // 0x631D54
 MapHeader gMapHeader;
@@ -192,44 +256,49 @@ static void mapAdjustCameraToValidArea(void)
     // Ensure stencil is built for current elevation
     tile_hires_stencil_on_center_tile_or_elevation_change();
 
-    int screenW = screenGetWidth();
-    int screenH = screenGetVisibleHeight();
-    int playerTile = gDude->tile;
+    int target = mapFindValidCameraCenter(gDude->tile);
 
-    // Find nearest valid center tile
-    int targetTile = playerTile;
-    if (!tile_hires_stencil_is_center_tile_allowed(playerTile, gElevation, screenW, screenH)) {
-        for (int radius = 1; radius < 100; ++radius) {
-            int found = -1;
-            for (int dy = -radius; dy <= radius && found == -1; ++dy) {
-                for (int dx = -radius; dx <= radius; ++dx) {
-                    if (abs(dx) + abs(dy) != radius) continue;
-                    int x = (playerTile % HEX_GRID_WIDTH) + dx;
-                    int y = (playerTile / HEX_GRID_WIDTH) + dy;
-                    if (x < 0 || x >= HEX_GRID_WIDTH || y < 0 || y >= HEX_GRID_HEIGHT) continue;
-                    int candidate = y * HEX_GRID_WIDTH + x;
-                    if (tile_hires_stencil_is_center_tile_allowed(candidate, gElevation, screenW, screenH)) {
-                        found = candidate;
-                        break;
-                    }
-                }
-            }
-            if (found != -1) {
-                targetTile = found;
+    // If no camera position fits the current crop, snap the zoom in toward
+    // 1.0 until one does. Never zooms out, never zooms past 1.0
+    if (target == -1 && gIsoZoom < 1.0f) {
+        const float origZoom = gIsoZoom;
+
+        for (int i = 0; i < gZoomLadderSize; i++) {
+            const float z = gZoomLadder[i];
+            if (z <= origZoom) continue;
+            if (z > 1.0f) break;
+
+            gIsoZoom = z;
+            isoComputeCrop();
+            target = mapFindValidCameraCenter(gDude->tile);
+            if (target != -1) {
+                gIsoColMapW = 0;
+                gIsoColMapH = 0;
                 break;
             }
         }
+
+        if (target == -1) {
+            // Nothing fits; restore the original zoom and accept the border.
+            gIsoZoom = origZoom;
+            isoComputeCrop();
+        }
     }
 
-    // Force camera to target tile (bypass all restrictions)
+    if (target == -1) {
+        // Level is too small even at 1.0. Best we can do is honor the dude's
+        // tile; the stencil will draw the black border around it.
+        target = gDude->tile;
+    }
+
     bool savedBorder = gTileBorderInitialized;
     gTileBorderInitialized = false;
-    tileSetCenter(targetTile, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS);
+    tileSetCenter(target, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS);
     gTileBorderInitialized = savedBorder;
 
-    // Rebuild stencil based on new camera position and refresh
     tile_hires_stencil_on_center_tile_or_elevation_change();
     tileWindowRefresh();
+    mapReportZoomIfChanged();
 }
 
 static void mapSetNeedCameraAdjust(bool need)
@@ -246,6 +315,216 @@ void mapProcessPendingCameraAdjust(void)
         interfaceBarShow();
         paletteFadeTo(_cmap);
     }
+}
+
+void mapScreenToVirtual(int screenX, int screenY, int* virtualX, int* virtualY)
+{
+    int sx = gIsoCropX + (int)((long long)screenX * gIsoCropW / screenGetWidth());
+    int sy = gIsoCropY + (int)((long long)screenY * gIsoCropH / screenGetVisibleHeight());
+
+    if (sx < 0) sx = 0;
+    if (sy < 0) sy = 0;
+    if (sx >= gIsoVirtualWidth) sx = gIsoVirtualWidth - 1;
+    if (sy >= gIsoVirtualHeight) sy = gIsoVirtualHeight - 1;
+
+    *virtualX = sx;
+    *virtualY = sy;
+}
+
+void mapGetVirtualSize(int* width, int* height)
+{
+    *width = gIsoVirtualWidth;
+    *height = gIsoVirtualHeight;
+}
+
+static float isoSnapZoom(float zoom)
+{
+    if (zoom <= gZoomLadder[0]) return gZoomLadder[0];
+    if (zoom >= gZoomLadder[gZoomLadderSize - 1])
+        return gZoomLadder[gZoomLadderSize - 1];
+
+    float best = gZoomLadder[0];
+    float bestDist = std::abs(zoom - best);
+    for (int i = 1; i < gZoomLadderSize; i++) {
+        float d = std::abs(zoom - gZoomLadder[i]);
+        if (d < bestDist) {
+            bestDist = d;
+            best = gZoomLadder[i];
+        }
+    }
+    return best;
+}
+
+void mapZoomInStep()
+{
+    float z = mapGetZoom();
+    for (int i = 0; i < gZoomLadderSize; i++) {
+        if (gZoomLadder[i] > z + 0.001f) {
+            mapSetZoom(gZoomLadder[i]);
+            return;
+        }
+    }
+}
+
+void mapZoomOutStep()
+{
+    float z = mapGetZoom();
+    for (int i = gZoomLadderSize - 1; i >= 0; i--) {
+        if (gZoomLadder[i] < z - 0.001f) {
+            mapSetZoom(gZoomLadder[i]);
+            return;
+        }
+    }
+}
+
+// MacOS specific pinch handling
+void mapHandlePinch(float dDist)
+{
+    unsigned int now = getTicks();
+    if (getTicksSince(gPinchLastTick) > 200) {
+        gPinchAccum = 0.0f;
+    }
+    gPinchLastTick = now;
+
+    gPinchAccum += dDist;
+
+    constexpr float kPinchStep = 0.3f;
+    while (gPinchAccum >= kPinchStep) {
+        gPinchAccum -= kPinchStep;
+        mapZoomInStep();
+    }
+    while (gPinchAccum <= -kPinchStep) {
+        gPinchAccum += kPinchStep;
+        mapZoomOutStep();
+    }
+}
+
+static void mapReportZoomIfChanged()
+{
+    if (gIsoZoom == gLastReportedZoom) return;
+    gLastReportedZoom = gIsoZoom;
+
+    MessageListItem msg;
+    const char* fmt = getmsg(&gFissionMessageList, &msg, 600); // Zoom:
+    if (fmt == nullptr || fmt[0] == '\0') return;
+
+    char buf[64];
+    int percent = (int)(gIsoZoom * 100.0f + 0.5f);
+    snprintf(buf, sizeof(buf), fmt, percent);
+    displayMonitorAddMessage(buf);
+}
+
+void mapResetSubScroll()
+{
+    gIsoSubOffsetX = 0;
+    gIsoSubOffsetY = 0;
+}
+
+float mapGetZoom()
+{
+    return gIsoZoom;
+}
+
+// Returns the nearest tile to `startTile` that is a valid camera center for
+// the current crop size, or -1 if none exists within a reasonable radius.
+// Small maps bypass the stencil entirely, same as tileSetCenter does.
+static int mapFindValidCameraCenter(int startTile)
+{
+    if (tile_hires_stencil_is_map_small()) {
+        return startTile;
+    }
+    if (tile_hires_stencil_is_center_tile_allowed(startTile, gElevation, gIsoCropW, gIsoCropH)) {
+        return startTile;
+    }
+
+    for (int radius = 1; radius < 100; ++radius) {
+        for (int dy = -radius; dy <= radius; ++dy) {
+            for (int dx = -radius; dx <= radius; ++dx) {
+                if (abs(dx) + abs(dy) != radius) continue;
+                int x = (startTile % HEX_GRID_WIDTH) + dx;
+                int y = (startTile / HEX_GRID_WIDTH) + dy;
+                if (x < 0 || x >= HEX_GRID_WIDTH || y < 0 || y >= HEX_GRID_HEIGHT) continue;
+                int cand = y * HEX_GRID_WIDTH + x;
+                if (tile_hires_stencil_is_center_tile_allowed(cand, gElevation, gIsoCropW, gIsoCropH)) {
+                    return cand;
+                }
+            }
+        }
+    }
+    return -1;
+}
+
+void mapSetZoom(float zoom)
+{
+    if (!gIsoVirtualBuffer) return;
+
+    zoom = isoSnapZoom(zoom);
+    if (zoom == gIsoZoom) return;
+
+    float oldZoom = gIsoZoom;
+    gIsoZoom = zoom;
+    isoComputeCrop(); // updates stencil view size
+
+    // The gate is now stricter (zoom out) or more permissive (zoom in).
+    // Re-validate the current camera position for the new crop size.
+    int target = mapFindValidCameraCenter(gCenterTile);
+    if (target == -1) {
+        // No legal position exists at this zoom. Revert.
+        gIsoZoom = oldZoom;
+        isoComputeCrop();
+        return;
+    }
+
+    if (target != gCenterTile) {
+        // Slide the camera to the nearest legal position. Use
+        // IGNORE_SCROLL_RESTRICTIONS to bypass tileSetCenter's own gate
+        // (we've already consulted it) and the border check, mirroring what
+        // mapAdjustCameraToValidArea does.
+        bool savedBorder = gTileBorderInitialized;
+        gTileBorderInitialized = false;
+        tileSetCenter(target, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS | TILE_SET_CENTER_REFRESH_WINDOW);
+        gTileBorderInitialized = savedBorder;
+    } else {
+        tileWindowRefresh();
+    }
+
+    gIsoColMapW = 0;
+    gIsoColMapH = 0;
+
+    mapReportZoomIfChanged();
+    isoBlitVirtualToWindow(nullptr);
+    windowRefresh(gIsoWindow);
+}
+
+static void isoComputeCrop()
+{
+    gIsoCropW = (int)(screenGetWidth() / gIsoZoom);
+    gIsoCropH = (int)(screenGetVisibleHeight() / gIsoZoom);
+
+    if (gIsoCropW < 1) gIsoCropW = 1;
+    if (gIsoCropH < 1) gIsoCropH = 1;
+    if (gIsoCropW > gIsoVirtualWidth) gIsoCropW = gIsoVirtualWidth;
+    if (gIsoCropH > gIsoVirtualHeight) gIsoCropH = gIsoVirtualHeight;
+
+    gIsoCropX = (gIsoVirtualWidth - gIsoCropW) / 2;
+    gIsoCropY = (gIsoVirtualHeight - gIsoCropH) / 2;
+
+    tile_hires_stencil_set_view_size(gIsoCropW, gIsoCropH);
+
+    // Restrict tile rendering to the region that can actually be sampled by
+    // isoBlitVirtualToWindow between two consecutive refreshes.
+    Rect r;
+    r.left = gIsoCropX - SCROLL_SLACK_X;
+    r.top = gIsoCropY - SCROLL_SLACK_Y;
+    r.right = gIsoCropX + gIsoCropW + SCROLL_SLACK_X - 1;
+    r.bottom = gIsoCropY + gIsoCropH + SCROLL_SLACK_Y - 1;
+
+    if (r.left < 0) r.left = 0;
+    if (r.top < 0) r.top = 0;
+    if (r.right > gIsoVirtualWidth - 1) r.right = gIsoVirtualWidth - 1;
+    if (r.bottom > gIsoVirtualHeight - 1) r.bottom = gIsoVirtualHeight - 1;
+
+    tileSetRefreshRect(&r);
 }
 
 // iso_init
@@ -282,14 +561,40 @@ int isoInit()
 
     debugPrint(">art_init\t\t");
 
-    if (tileInit(_square, SQUARE_GRID_WIDTH, SQUARE_GRID_HEIGHT, HEX_GRID_WIDTH, HEX_GRID_HEIGHT, gIsoWindowBuffer, screenGetWidth(), screenGetVisibleHeight(), screenGetWidth(), isoWindowRefreshRect) != 0) {
+    // Virtual buffer must cover the max possible view (physical window),
+    // not just the current play-area content width. Otherwise zoom-out has
+    // no room to grow, and play-area-derived zoom starts too tight.
+    int maxW = screenGetWidth();
+    int maxH = screenGetHeight();
+    if (gSdlWindow != nullptr) {
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(gSdlWindow, &ww, &wh);
+        if (ww > maxW) maxW = ww;
+        if (wh > maxH) maxH = wh;
+    }
+    // Buffer covers the widest zoom-out level in the ladder (see gZoomLadder).
+    gIsoVirtualWidth = (int)(screenGetWidth() / gZoomLadder[0]) + 2 * SCROLL_SLACK_X;
+    gIsoVirtualHeight = (int)(screenGetVisibleHeight() / gZoomLadder[0]) + 2 * SCROLL_SLACK_Y;
+
+    gIsoVirtualBuffer = (unsigned char*)internal_malloc(gIsoVirtualWidth * gIsoVirtualHeight);
+    if (gIsoVirtualBuffer == nullptr) {
+        debugPrint("virtual iso buffer allocation failed in isoInit\n");
+        return -1;
+    }
+
+    if (tileInit(_square, SQUARE_GRID_WIDTH, SQUARE_GRID_HEIGHT,
+            HEX_GRID_WIDTH, HEX_GRID_HEIGHT,
+            gIsoVirtualBuffer,
+            gIsoVirtualWidth, gIsoVirtualHeight, gIsoVirtualWidth,
+            isoWindowRefreshRect)
+        != 0) {
         debugPrint("tile_init failed in iso_init\n");
         return -1;
     }
 
     debugPrint(">tile_init\t\t");
 
-    if (objectsInit(gIsoWindowBuffer, screenGetWidth(), screenGetVisibleHeight(), screenGetWidth()) != 0) {
+    if (objectsInit(gIsoVirtualBuffer, gIsoVirtualWidth, gIsoVirtualHeight, gIsoVirtualWidth) != 0) {
         debugPrint("obj_init failed in iso_init\n");
         return -1;
     }
@@ -316,6 +621,15 @@ int isoInit()
 
     // NOTE: Uninline.
     mapSetEnteringLocation(-1, -1, -1);
+
+    // Baseline zoom is 1.0 for every play area. The play area already
+    // determines the physical size of the visible game window via
+    // screenGetWidth/Height; zoom is relative to that.
+    gIsoZoom = 1.0f;
+    isoComputeCrop();
+
+    gIsoColMapW = 0;
+    gIsoColMapH = 0;
 
     return 0;
 }
@@ -347,6 +661,24 @@ void isoExit()
     objectsExit();
     tileExit();
     artExit();
+
+    if (gIsoColMapX) {
+        free(gIsoColMapX);
+        gIsoColMapX = nullptr;
+    }
+    if (gIsoColMapY) {
+        free(gIsoColMapY);
+        gIsoColMapY = nullptr;
+    }
+    gIsoColMapW = gIsoColMapH = 0;
+
+    if (gIsoVirtualBuffer) {
+        internal_free(gIsoVirtualBuffer);
+        gIsoVirtualBuffer = nullptr;
+    }
+    gIsoVirtualWidth = gIsoVirtualHeight = 0;
+
+    mapEdgeFree();
 
     windowDestroy(gIsoWindow);
 
@@ -380,8 +712,19 @@ void mapInit()
         debugPrint("\nError initing map_msg_file!");
     }
 
+    if (messageListInit(&gFissionMessageList)) {
+        char fissionPath[COMPAT_MAX_PATH];
+        snprintf(fissionPath, sizeof(fissionPath), "%s%s", asc_5186C8, "fission.msg");
+        if (!messageListLoad(&gFissionMessageList, fissionPath)) {
+            debugPrint("\nError loading fission msg_file!");
+        }
+    } else {
+        debugPrint("\nError initing fission msg_file!");
+    }
+
     mapNewMap();
     tickersAdd(gameMouseRefresh);
+    tickersAdd(isoScrollSmooth);
     _gmouse_disable(0);
     windowShow(gIsoWindow);
 
@@ -393,11 +736,15 @@ void mapExit()
 {
     windowHide(gIsoWindow);
     gameMouseSetCursor(MOUSE_CURSOR_ARROW);
+    tickersRemove(isoScrollSmooth);
     tickersRemove(gameMouseRefresh);
 
     messageListRepositorySetStandardMessageList(STANDARD_MESSAGE_LIST_MAP, nullptr);
     if (!messageListFree(&gMapMessageList)) {
         debugPrint("\nError exiting map_msg_file!");
+    }
+    if (!messageListFree(&gFissionMessageList)) {
+        debugPrint("\nError exiting fission_msg_file!");
     }
 }
 
@@ -440,6 +787,31 @@ bool isoIsDisabled()
     return gIsoEnabled == false;
 }
 
+static void mapSnapZoomToFitEdg()
+{
+    if (!mapEdgeIsLoaded()) return;
+    if (gIsoZoom >= 1.0f) return;
+
+    float targetZoom = 1.0f; // best-effort fallback
+    for (int i = 0; i < gZoomLadderSize; i++) {
+        float z = gZoomLadder[i];
+        if (z < gIsoZoom) continue;
+        if (z > 1.0f) break;
+        int testW = (int)(screenGetWidth() / z);
+        int testH = (int)(screenGetVisibleHeight() / z);
+        if (mapEdgeViewportFitsInAnyZone(gElevation, testW, testH)) {
+            targetZoom = z;
+            break;
+        }
+    }
+
+    if (targetZoom != gIsoZoom) {
+        gIsoZoom = targetZoom;
+        isoComputeCrop();
+    }
+    mapReportZoomIfChanged();
+}
+
 // map_set_elevation
 // 0x482158
 int mapSetElevation(int elevation)
@@ -472,6 +844,8 @@ int mapSetElevation(int elevation)
     if (gameMouseWasVisible) {
         gameMouseObjectsShow();
     }
+
+    mapSnapZoomToFitEdg();
 
     tile_hires_stencil_on_center_tile_or_elevation_change();
 
@@ -792,102 +1166,10 @@ int mapGetCurrentMap()
 // 0x4826C0
 int mapScroll(int dx, int dy)
 {
-    if (getTicksSince(gIsoWindowScrollTimestamp) < 33) {
-        return -2;
-    }
-
-    gIsoWindowScrollTimestamp = getTicks();
-
-    int screenDx = dx * 32;
-    int screenDy = dy * 24;
-
-    if (screenDx == 0 && screenDy == 0) {
-        return -1;
-    }
-
-    gameMouseObjectsHide();
-
-    int centerScreenX;
-    int centerScreenY;
-    tileToScreenXY(gCenterTile, &centerScreenX, &centerScreenY);
-    centerScreenX += screenDx + 16;
-    centerScreenY += screenDy + 8;
-
-    int newCenterTile = tileFromScreenXY(centerScreenX, centerScreenY);
-    if (newCenterTile == -1) {
-        return -1;
-    }
-
-    if (tileSetCenter(newCenterTile, 0) == -1) {
-        return -1;
-    }
-
-    Rect r1;
-    rectCopy(&r1, &gIsoWindowRect);
-
-    Rect r2;
-    rectCopy(&r2, &r1);
-
-    int width = screenGetWidth();
-    int pitch = width;
-    int height = screenGetVisibleHeight();
-
-    if (screenDx != 0) {
-        width -= 32;
-    }
-
-    if (screenDy != 0) {
-        height -= 24;
-    }
-
-    if (screenDx < 0) {
-        r2.right = r2.left - screenDx;
-    } else {
-        r2.left = r2.right - screenDx;
-    }
-
-    unsigned char* src;
-    unsigned char* dest;
-    int step;
-    if (screenDy < 0) {
-        r1.bottom = r1.top - screenDy;
-        src = gIsoWindowBuffer + pitch * (height - 1);
-        dest = gIsoWindowBuffer + pitch * (screenGetVisibleHeight() - 1);
-        if (screenDx < 0) {
-            dest -= screenDx;
-        } else {
-            src += screenDx;
-        }
-        step = -pitch;
-    } else {
-        r1.top = r1.bottom - screenDy;
-        dest = gIsoWindowBuffer;
-        src = gIsoWindowBuffer + pitch * screenDy;
-
-        if (screenDx < 0) {
-            dest -= screenDx;
-        } else {
-            src += screenDx;
-        }
-        step = pitch;
-    }
-
-    for (int y = 0; y < height; y++) {
-        memmove(dest, src, width);
-        dest += step;
-        src += step;
-    }
-
-    if (screenDx != 0) {
-        _map_scroll_refresh(&r2);
-    }
-
-    if (screenDy != 0) {
-        _map_scroll_refresh(&r1);
-    }
-
-    windowRefresh(gIsoWindow);
-
+    if (dx == 0 && dy == 0) return -1;
+    gIsoScrollIntentX = dx;
+    gIsoScrollIntentY = dy;
+    gIsoScrollIntentTick = getTicks();
     return 0;
 }
 
@@ -928,6 +1210,7 @@ void mapNewMap()
     gMapHeader.enteringTile = 20100;
     _obj_remove_all();
     animationStop();
+    mapEdgeFree();
 
     // NOTE: Uninline.
     mapGlobalVariablesFree();
@@ -1078,6 +1361,8 @@ static int mapLoad(File* stream)
     if (gMapHeader.version != 19 && gMapHeader.version != 20) {
         goto err;
     }
+
+    mapEdgeLoad(gMapHeader.name);
 
     if (gEnteringElevation == -1) {
         // Keep the rotation that was requested from the world map (if any)
@@ -1527,7 +1812,7 @@ int mapHandleTransition()
                 objectSetRotation(gDude, gMapTransition.rotation, nullptr);
             }
 
-            if (tileSetCenter(gDude->tile, TILE_SET_CENTER_REFRESH_WINDOW) == -1) {
+            if (tileSetCenter(gDude->tile, TILE_SET_CENTER_REFRESH_WINDOW | TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) == -1) {
                 debugPrint("\nError: map: attempt to center out-of-bounds!");
             }
 
@@ -1816,13 +2101,187 @@ static void loadModMapMessages()
     }
 }
 
-// 0x483ED0
-static void isoWindowRefreshRect(Rect* rect)
+static void isoScrollSmooth()
 {
-    windowRefreshRect(gIsoWindow, rect);
+    // Expire intent when input stops arriving.
+    if ((gIsoScrollIntentX != 0 || gIsoScrollIntentY != 0)
+        && getTicksSince(gIsoScrollIntentTick) > SCROLL_INTENT_TIMEOUT_MS) {
+        gIsoScrollIntentX = 0;
+        gIsoScrollIntentY = 0;
+    }
+
+    bool active = (gIsoScrollIntentX != 0 || gIsoScrollIntentY != 0);
+
+    if (!active) {
+        if (gIsoSubOffsetX == 0 && gIsoSubOffsetY == 0) return;
+
+        // Snap forward
+        int dirX = (gIsoSubOffsetX > 0) - (gIsoSubOffsetX < 0);
+        int dirY = (gIsoSubOffsetY > 0) - (gIsoSubOffsetY < 0);
+
+        int cx, cy;
+        tileToScreenXY(gCenterTile, &cx, &cy);
+        cx += dirX * 32 + 4;
+        cy += dirY * 24 + 3;
+        int newTile = tileFromScreenXY(cx, cy);
+
+        if (newTile != -1) {
+            int savedSubX = gIsoSubOffsetX;
+            int savedSubY = gIsoSubOffsetY;
+            gIsoSubOffsetX = 0;
+            gIsoSubOffsetY = 0;
+
+            if (tileSetCenter(newTile, TILE_SET_CENTER_REFRESH_WINDOW) == 0) {
+                return;
+            }
+
+            gIsoSubOffsetX = savedSubX;
+            gIsoSubOffsetY = savedSubY;
+        }
+
+        return;
+    }
+
+    int newSubX = gIsoSubOffsetX + gIsoScrollIntentX * SUB_STEP_X;
+    int newSubY = gIsoSubOffsetY + gIsoScrollIntentY * SUB_STEP_Y;
+    int stepsX = 0, stepsY = 0;
+
+    while (newSubX >= SCROLL_SLACK_X) {
+        newSubX -= SCROLL_SLACK_X;
+        stepsX++;
+    }
+    while (newSubX <= -SCROLL_SLACK_X) {
+        newSubX += SCROLL_SLACK_X;
+        stepsX--;
+    }
+    while (newSubY >= SCROLL_SLACK_Y) {
+        newSubY -= SCROLL_SLACK_Y;
+        stepsY++;
+    }
+    while (newSubY <= -SCROLL_SLACK_Y) {
+        newSubY += SCROLL_SLACK_Y;
+        stepsY--;
+    }
+
+    if (stepsX != 0 || stepsY != 0) {
+        // Commit the new sub-offset BEFORE tileSetCenter.
+        int savedSubX = gIsoSubOffsetX;
+        int savedSubY = gIsoSubOffsetY;
+        gIsoSubOffsetX = newSubX;
+        gIsoSubOffsetY = newSubY;
+
+        int cx, cy;
+        tileToScreenXY(gCenterTile, &cx, &cy);
+        cx += stepsX * 32 + 4;
+        cy += stepsY * 24 + 3;
+        int newTile = tileFromScreenXY(cx, cy);
+
+        if (newTile == -1
+            || tileSetCenter(newTile, TILE_SET_CENTER_REFRESH_WINDOW) == -1) {
+            // Blocked at a map edge. Restore the previous sub-offset.
+            gIsoSubOffsetX = savedSubX;
+            gIsoSubOffsetY = savedSubY;
+            return;
+        }
+
+        // tileSetCenter rendered and blitted using the new sub-offset. Done.
+        return;
+    }
+
+    // No tile step this frame: move the sub-offset and re-blit.
+    gIsoSubOffsetX = newSubX;
+    gIsoSubOffsetY = newSubY;
+    isoUpdateColMaps();
+    isoBlitVirtualToWindow(nullptr);
+    windowRefresh(gIsoWindow);
 }
 
-// 0x483EE4
+static void isoUpdateColMaps()
+{
+    int dstW = screenGetWidth();
+    int dstH = screenGetVisibleHeight();
+
+    if (gIsoColMapW == dstW && gIsoColMapH == dstH
+        && gIsoColMapVirtualW == gIsoCropW && gIsoColMapVirtualH == gIsoCropH
+        && gIsoColMapCropX == gIsoCropX && gIsoColMapCropY == gIsoCropY
+        && gIsoColMapSubX == gIsoSubOffsetX && gIsoColMapSubY == gIsoSubOffsetY) {
+        return;
+    }
+
+    if (gIsoColMapX) {
+        free(gIsoColMapX);
+        gIsoColMapX = nullptr;
+    }
+    if (gIsoColMapY) {
+        free(gIsoColMapY);
+        gIsoColMapY = nullptr;
+    }
+
+    gIsoColMapW = dstW;
+    gIsoColMapH = dstH;
+    gIsoColMapVirtualW = gIsoCropW;
+    gIsoColMapVirtualH = gIsoCropH;
+    gIsoColMapCropX = gIsoCropX;
+    gIsoColMapCropY = gIsoCropY;
+    gIsoColMapSubX = gIsoSubOffsetX;
+    gIsoColMapSubY = gIsoSubOffsetY;
+
+    gIsoColMapX = (int*)malloc(sizeof(int) * dstW);
+    gIsoColMapY = (int*)malloc(sizeof(int) * dstH);
+
+    for (int x = 0; x < dstW; x++) {
+        int sx = gIsoCropX + gIsoSubOffsetX + (int)((long long)x * gIsoCropW / dstW);
+        if (sx < 0) sx = 0;
+        if (sx >= gIsoVirtualWidth) sx = gIsoVirtualWidth - 1;
+        gIsoColMapX[x] = sx;
+    }
+    for (int y = 0; y < dstH; y++) {
+        int sy = gIsoCropY + gIsoSubOffsetY + (int)((long long)y * gIsoCropH / dstH);
+        if (sy < 0) sy = 0;
+        if (sy >= gIsoVirtualHeight) sy = gIsoVirtualHeight - 1;
+        gIsoColMapY[y] = sy;
+    }
+}
+
+static void isoBlitVirtualToWindow(Rect* rect)
+{
+    (void)rect; // rect is in virtual coords; scaled path always does a full frame.
+
+    int dstW = screenGetWidth();
+    int dstH = screenGetVisibleHeight();
+
+    if (gIsoZoom == 1.0f) {
+        const int srcX0 = gIsoCropX + gIsoSubOffsetX;
+        const int srcY0 = gIsoCropY + gIsoSubOffsetY;
+
+        for (int y = 0; y < dstH; y++) {
+            const unsigned char* src = gIsoVirtualBuffer + (srcY0 + y) * gIsoVirtualWidth + srcX0;
+            unsigned char* dst = gIsoWindowBuffer + y * dstW;
+            memcpy(dst, src, dstW);
+        }
+        return;
+    }
+
+    isoUpdateColMaps();
+
+    const int* colX = gIsoColMapX;
+
+    for (int y = 0; y < dstH; y++) {
+        const unsigned char* srcRow = gIsoVirtualBuffer + gIsoColMapY[y] * gIsoVirtualWidth;
+        unsigned char* dstRow = gIsoWindowBuffer + y * dstW;
+        for (int x = 0; x < dstW; x++) {
+            dstRow[x] = srcRow[colX[x]];
+        }
+    }
+}
+
+static void isoWindowRefreshRect(Rect* rect)
+{
+    (void)rect;
+    isoBlitVirtualToWindow(nullptr);
+    windowRefreshRect(gIsoWindow, &gIsoWindowRect);
+}
+
 static void isoWindowRefreshRectGame(Rect* rect)
 {
     Rect rectToUpdate;
@@ -1830,12 +2289,10 @@ static void isoWindowRefreshRectGame(Rect* rect)
         return;
     }
 
-    // CE: Clear dirty rect to prevent most of the visual artifacts near map
-    // edges.
-    bufferFill(gIsoWindowBuffer + rectToUpdate.top * rectGetWidth(&gIsoWindowRect) + rectToUpdate.left,
+    bufferFill(gIsoVirtualBuffer + rectToUpdate.top * gIsoVirtualWidth + rectToUpdate.left,
         rectGetWidth(&rectToUpdate),
         rectGetHeight(&rectToUpdate),
-        rectGetWidth(&gIsoWindowRect),
+        gIsoVirtualWidth,
         0);
 
     tileRenderFloorsInRect(&rectToUpdate, gElevation);
@@ -1843,7 +2300,11 @@ static void isoWindowRefreshRectGame(Rect* rect)
     tileRenderRoofsInRect(&rectToUpdate, gElevation);
     _obj_render_post_roof(&rectToUpdate, gElevation);
 
-    tile_hires_stencil_draw(&rectToUpdate, gIsoWindowBuffer, rectGetWidth(&gIsoWindowRect), rectGetHeight(&gIsoWindowRect));
+    tile_hires_stencil_draw(&rectToUpdate, gIsoVirtualBuffer, gIsoVirtualWidth, gIsoVirtualHeight);
+
+    if (gIsoZoom != 1.0f) {
+        isoBlitVirtualToWindow(nullptr);
+    }
 }
 
 // 0x483F44

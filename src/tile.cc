@@ -15,6 +15,7 @@
 #include "game_mouse.h"
 #include "light.h"
 #include "map.h"
+#include "map_edge.h"
 #include "object.h"
 #include "platform_compat.h"
 #include "settings.h"
@@ -459,6 +460,19 @@ int tileInit(TileData** squareGrid, int squareGridWidth, int squareGridHeight, i
     return 0;
 }
 
+void tileSetViewport(unsigned char* buffer, int width, int height, int pitch)
+{
+    gTileWindowBuffer = buffer;
+    gTileWindowWidth = width;
+    gTileWindowHeight = height;
+    gTileWindowPitch = pitch;
+
+    gTileWindowRect.left = 0;
+    gTileWindowRect.top = 0;
+    gTileWindowRect.right = width - 1;
+    gTileWindowRect.bottom = height - 1;
+}
+
 // 0x4B11E4
 static void tileSetBorder(int windowWidth, int windowHeight, int hexGridWidth, int hexGridHeight)
 {
@@ -526,6 +540,11 @@ void tileWindowRefreshRect(Rect* rect, int elevation)
     }
 }
 
+void tileSetRefreshRect(const Rect* rect)
+{
+    gTileWindowRect = *rect;
+}
+
 // 0x4B12D8
 void tileWindowRefresh()
 {
@@ -539,6 +558,10 @@ int tileSetCenter(int tile, int flags)
 {
     if (!tileIsValid(tile)) {
         return -1;
+    }
+
+    if (flags & TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) {
+        mapResetSubScroll();
     }
 
     if ((flags & TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) == 0) {
@@ -562,7 +585,7 @@ int tileSetCenter(int tile, int flags)
             }
         }
 
-        if (gTileScrollBlockingEnabled) {
+        if (gTileScrollBlockingEnabled && !mapEdgeIsLoaded()) {
             if (_obj_scroll_blocking_at(tile, gElevation) == 0) {
                 return -1;
             }
@@ -572,8 +595,9 @@ int tileSetCenter(int tile, int flags)
     int tile_x = gHexGridWidth - 1 - tile % gHexGridWidth;
     int tile_y = tile / gHexGridWidth;
 
-    if (gTileBorderInitialized) {
-        if (tile_x <= gTileBorderMinX || tile_x >= gTileBorderMaxX || tile_y <= gTileBorderMinY || tile_y >= gTileBorderMaxY) {
+    if (gTileBorderInitialized && !mapEdgeIsLoaded()) {
+        if (tile_x <= gTileBorderMinX || tile_x >= gTileBorderMaxX
+            || tile_y <= gTileBorderMinY || tile_y >= gTileBorderMaxY) {
             return -1;
         }
     }
@@ -1181,22 +1205,13 @@ void tileRenderRoofsInRect(Rect* rect, int elevation)
     squareTileScreenToCoordRoof(rect->left, rect->bottom, elevation, &maxX, &temp);
     squareTileScreenToCoordRoof(rect->right, rect->bottom, elevation, &temp, &maxY);
 
-    if (minX < 0) {
-        minX = 0;
-    }
-
-    if (minX >= gSquareGridWidth) {
-        minX = gSquareGridWidth - 1;
-    }
-
-    if (minY < 0) {
-        minY = 0;
-    }
-
-    // FIXME: Probably a bug - testing X, then changing Y.
-    if (minX >= gSquareGridHeight) {
-        minY = gSquareGridHeight - 1;
-    }
+    if (minX < 0) minX = 0;
+    if (minY < 0) minY = 0;
+    if (maxX < 0) return;
+    if (maxY < 0) return;
+    if (maxX >= gSquareGridWidth) maxX = gSquareGridWidth - 1;
+    if (maxY >= gSquareGridHeight) maxY = gSquareGridHeight - 1;
+    if (minX > maxX || minY > maxY) return;
 
     int light = lightGetAmbientIntensity();
 
@@ -1394,21 +1409,13 @@ void tileRenderFloorsInRect(Rect* rect, int elevation)
     squareTileScreenToCoord(rect->left, rect->bottom, elevation, &maxX, &temp);
     squareTileScreenToCoord(rect->right, rect->bottom, elevation, &temp, &maxY);
 
-    if (minX < 0) {
-        minX = 0;
-    }
-
-    if (minX >= gSquareGridWidth) {
-        minX = gSquareGridWidth - 1;
-    }
-
-    if (minY < 0) {
-        minY = 0;
-    }
-
-    if (minX >= gSquareGridHeight) {
-        minY = gSquareGridHeight - 1;
-    }
+    if (minX < 0) minX = 0;
+    if (minY < 0) minY = 0;
+    if (maxX < 0) return;
+    if (maxY < 0) return;
+    if (maxX >= gSquareGridWidth) maxX = gSquareGridWidth - 1;
+    if (maxY >= gSquareGridHeight) maxY = gSquareGridHeight - 1;
+    if (minX > maxX || minY > maxY) return;
 
     lightGetAmbientIntensity();
 

@@ -18,12 +18,12 @@
 #include "light.h"
 #include "map.h"
 #include "memory.h"
+#include "mod_config.h"
 #include "party_member.h"
 #include "proto.h"
 #include "proto_instance.h"
 #include "scripts.h"
 #include "settings.h"
-#include "sfall_config.h"
 #include "svga.h"
 #include "text_object.h"
 #include "tile.h"
@@ -373,6 +373,19 @@ err:
     _obj_offset_table_exit();
 
     return -1;
+}
+
+void objectsSetViewport(unsigned char* buffer, int width, int height, int pitch)
+{
+    gObjectsWindowBuffer = buffer;
+    gObjectsWindowWidth = width;
+    gObjectsWindowHeight = height;
+    gObjectsWindowPitch = pitch;
+
+    gObjectsWindowRect.left = 0;
+    gObjectsWindowRect.top = 0;
+    gObjectsWindowRect.right = width - 1;
+    gObjectsWindowRect.bottom = height - 1;
 }
 
 // 0x488A00
@@ -1504,7 +1517,13 @@ int objectSetLocation(Object* obj, int tile, int elevation, Rect* rect)
                 }
 
                 if (rect != nullptr) {
-                    rectUnion(rect, &_scr_size, rect);
+                    // The visible area at high zoom-out is larger than the physical screen.
+                    // We have to invalidate the whole virtual buffer rather than just _scr_size,
+                    // everything visible updates when the roof toggles.
+                    int vw = 0, vh = 0;
+                    mapGetVirtualSize(&vw, &vh);
+                    Rect fullBuffer = { 0, 0, vw - 1, vh - 1 };
+                    rectUnion(rect, &fullBuffer, rect);
                 }
             }
 
@@ -3403,10 +3422,6 @@ static int _obj_offset_table_init()
             for (int y = 0; y < gObjectsUpdateAreaHexHeight; y++) {
                 for (int x = 0; x < gObjectsUpdateAreaHexWidth; x++) {
                     int tile = tileFromScreenXY(tileX, originTileY);
-                    if (tile == -1) {
-                        goto err;
-                    }
-
                     tileX += 32;
                     *offsets++ = tile - originTile;
                 }
@@ -3876,6 +3891,8 @@ static void objectDeallocate(Object** objectPtr)
     if (*objectPtr == nullptr) {
         return;
     }
+
+    _gmouse_remove_item_outline(*objectPtr);
 
     internal_free(*objectPtr);
 

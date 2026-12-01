@@ -32,6 +32,7 @@ void tileDisable();
 void tileEnable();
 void tileWindowRefreshRect(Rect* rect, int elevation);
 void tileWindowRefresh();
+void tileSetViewport(unsigned char* buffer, int width, int height, int pitch);
 int tileSetCenter(int tile, int flags);
 void tile_toggle_roof(bool refresh);
 int tileRoofIsVisible();
@@ -61,6 +62,7 @@ void tileRenderFloorsInRect(Rect* rect, int elevation);
 bool _square_roof_intersect(int x, int y, int elevation);
 void _grid_render(Rect* rect, int elevation);
 int _tile_scroll_to(int tile, int flags);
+void tileSetRefreshRect(const Rect* rect);
 
 static bool tileIsValid(int tile)
 {

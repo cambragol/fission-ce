@@ -31,6 +31,7 @@
 #include "map.h"
 #include "memory.h"
 #include "message.h"
+#include "mod_config.h"
 #include "mouse.h"
 #include "object.h"
 #include "party_member.h"
@@ -42,7 +43,6 @@
 #include "reaction.h"
 #include "scripts.h"
 #include "settings.h"
-#include "sfall_config.h"
 #include "skill.h"
 #include "stat.h"
 #include "svga.h"
@@ -3241,7 +3241,7 @@ static void _display_inventory_info(Object* item, int quantity, unsigned char* d
     }
 
     if (drawQuantity) {
-        if (!isScreen) {
+        if (!isScreen || !settings.enhancements.green_monochrome || settings.enhancements.strict_vanilla) {
             int currentFont = fontGetCurrent();
             fontSetCurrent(108); // Restore non-scanline font
             fontDrawText(dest, formattedText, 80, pitch, _colorTable[COL_WHITE]);
@@ -7466,6 +7466,16 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
                     itemAdd(owner, item, 1);
                 }
             }
+        }
+
+        // Using an item can destroy it, so rebuild the combined inventory
+        // before cursor hover callbacks or rendering access its cached items.
+        if (gUseCombinedInventory) {
+            Object* focusOwner = inventoryWindowType == INVENTORY_WINDOW_TYPE_NORMAL
+                    || inventoryWindowType == INVENTORY_WINDOW_TYPE_USE_ITEM_ON
+                ? _inven_dude
+                : gDude;
+            inventoryBuildCombinedList(focusOwner);
         }
         break;
     case GAME_MOUSE_ACTION_MENU_ITEM_UNLOAD: {

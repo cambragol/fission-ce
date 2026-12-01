@@ -264,7 +264,7 @@ typedef struct AnimationSad {
     int step; // current index in path, -2000 == initializing, -1000 == COMPLETE
     int targetTile;
     union {
-        unsigned char rotations[3200];
+        unsigned char rotations[kPathfinderMaxPathLength];
         StraightPathNode straightPathNodeList[200];
     };
 } AnimationSad;
@@ -2143,7 +2143,7 @@ int pathfinderFindPath(Object* object, int from, int to, unsigned char* rotation
     if (openPathNodeListLength != 0) {
         unsigned char* v39 = rotations;
         int index = 0;
-        for (; index < 800; index++) {
+        for (; index < kPathfinderMaxPathLength; index++) {
             if (temp.tile == from) {
                 break;
             }
@@ -3299,7 +3299,11 @@ int _check_move(int* actionPointsPtr)
     int y;
     mouseGetPosition(&x, &y);
 
-    int tile = tileFromScreenXY(x, y);
+    int vx;
+    int vy;
+    mapScreenToVirtual(x, y, &vx, &vy);
+
+    int tile = tileFromScreenXY(vx, vy);
     if (tile == -1) {
         return -1;
     }

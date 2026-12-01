@@ -10,13 +10,16 @@
 #include "draw.h"
 #include "interface.h"
 #include "memory.h"
+#include "mod_config.h"
 #include "mouse.h"
 #include "scan_unimplemented.h"
 #include "settings.h"
-#include "sfall_config.h"
 #include "win32.h"
 #include "window_manager.h"
 #include "window_manager_private.h"
+#ifdef HAVE_MACOS_PINCH
+#include "platform/macos/pinch.h"
+#endif
 
 namespace fallout {
 
@@ -235,6 +238,11 @@ int _GNW95_init_window(int width, int height, bool fullscreen)
         if (gSdlWindow == nullptr) {
             return -1;
         }
+
+#ifdef HAVE_MACOS_PINCH
+        pinchInit();
+#endif
+
         int actualWidth = 0, actualHeight = 0;
         SDL_GetWindowSize(gSdlWindow, &actualWidth, &actualHeight);
 
@@ -522,6 +530,14 @@ void handleWindowSizeChanged()
 
     // Recreate renderer
     createRenderer(newWidth, newHeight);
+
+    // The draw surface was just re-created and zeroed, so the screen is black
+    // until something repaints it. Repaint everything from the window buffers
+    // (same as the SDL_WINDOWEVENT_EXPOSED path), otherwise only the areas
+    // touched by later partial refreshes (mouse cursor, menus) reappear. iOS
+    // emits SDL_WINDOWEVENT_SIZE_CHANGED when the pointer reaches the top edge
+    // of the screen, which left the whole screen black.
+    windowRefreshAll(&_scr_size);
 
     isResizing = false;
 }
