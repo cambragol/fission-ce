@@ -2331,6 +2331,9 @@ static int lsgLoadGameInSlot(int slot)
         gameMouseSetCursor(MOUSE_CURSOR_WAIT_PLANET);
     }
 
+    // SFALL: Call "before start" event
+    sfallOnBeforeGameStart();
+
     snprintf(_gmpath, sizeof(_gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", _slot_cursor + 1);
     strcat(_gmpath, "SAVE.DAT");
 
@@ -2427,6 +2430,8 @@ static int lsgLoadGameInSlot(int slot)
     }
 
     _loadingGame = false;
+
+    tileWindowRefresh();
 
     // SFALL: Start global scripts.
     sfall_gl_scr_exec_start_proc();
