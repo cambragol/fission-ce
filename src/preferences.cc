@@ -79,159 +79,65 @@ static const int gPreferencesWindowFrmIds[PREFERENCES_WINDOW_FRM_COUNT] = {
     6365 // prfdial.frm - large dial
 };
 
-// 0x6637E8
 static MessageList gPreferencesMessageList;
-
-// 0x663840
 static MessageListItem gPreferencesMessageListItem;
-
 static MessageList gFissionMessageList;
-
 static MessageListItem gFissionMessageListItem;
 
-// 0x6638C8
 static double gPreferencesTextBaseDelay2;
-
-// 0x6638D0
 static double gPreferencesBrightness1;
-
-// 0x6638D8
 static double gPreferencesBrightness2;
-
-// 0x6638E0
 static double gPreferencesTextBaseDelay1;
-
-// 0x6638E8
 static double gPreferencesMouseSensitivity1;
-
-// 0x6638F0
 static double gPreferencesMouseSensitivity2;
 
 static int gPreferencesPipboyVolume1;
-
 static int gPreferencesPipboyVolume2;
 
-// "Pipboy speech" in options.msg, an unused line from the original game.
-#define PIPBOY_VOLUME_TITLE 123
-
-// 0x6638F8
 static unsigned char* gPreferencesWindowBuffer;
 
-// 0x663904
 static int gPreferencesWindow;
 
-// 0x663924
 static int gPreferencesGameDifficulty2;
-
-// 0x663928
 static int gPreferencesCombatDifficulty2;
-
-// 0x66392C
 static int gPreferencesViolenceLevel2;
-
-// 0x663930
 static int gPreferencesTargetHighlight2;
-
-// 0x663934
 static int gPreferencesCombatLooks2;
-
-// 0x663938
 static int gPreferencesCombatMessages2;
-
-// 0x66393C
 static int gPreferencesCombatTaunts2;
-
-// 0x663940
 static int gPreferencesLanguageFilter2;
-
-// 0x663944
 static int gPreferencesRunning2;
-
-// 0x663948
 static int gPreferencesSubtitles2;
-
-// 0x66394C
 static int gPreferencesItemHighlight2;
-
-// 0x663950
 static int gPreferencesCombatSpeed2;
-
-// 0x663954
 static int gPreferencesPlayerSpeedup2;
-
-// 0x663958
 static int gPreferencesMasterVolume2;
-
-// 0x66395C
 static int gPreferencesMusicVolume2;
-
-// 0x663960
 static int gPreferencesSoundEffectsVolume2;
-
-// 0x663964
 static int gPreferencesSpeechVolume2;
-
-// 0x663970
 static int gPreferencesSoundEffectsVolume1;
-
-// 0x663974
 static int gPreferencesSubtitles1;
-
-// 0x663978
 static int gPreferencesLanguageFilter1;
-
-// 0x66397C
 static int gPreferencesSpeechVolume1;
-
-// 0x663980
 static int gPreferencesMasterVolume1;
-
-// 0x663984
 static int gPreferencesPlayerSpeedup1;
-
-// 0x663988
 static int gPreferencesCombatTaunts1;
-
-// 0x663990
 static int gPreferencesMusicVolume1;
-
-// 0x663998
 static int gPreferencesRunning1;
-
-// 0x66399C
 static int gPreferencesCombatSpeed1;
-
-// 0x6639A0
-static int _plyrspdbid;
-
-// 0x6639A4
 static int gPreferencesItemHighlight1;
 
-// 0x6639A8
+static int _plyrspdbid;
 static bool _changed;
-
 static bool _graphics_changed;
-
 static bool _widescreen_changed;
-
 static bool _play_area_changed;
 
-// 0x6639AC
 static int gPreferencesCombatMessages1;
-
-// 0x6639B0
 static int gPreferencesTargetHighlight1;
-
-// 0x6639B4
 static int gPreferencesCombatDifficulty1;
-
-// 0x6639B8
 static int gPreferencesViolenceLevel1;
-
-// 0x6639BC
 static int gPreferencesGameDifficulty1;
-
-// 0x6639C0
 static int gPreferencesCombatLooks1;
 
 static int gPreferencesFullscreen1;
