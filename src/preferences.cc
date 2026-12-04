@@ -1680,7 +1680,7 @@ static int preferencesWindowInit()
         // Override 'mouse sensitivity' with the new title.
         if (_usePipboyVolumeInPrefs() && i == RANGE_PREF_COUNT - 1) {
             messageItemText = getmsg(&gFissionMessageList, &gFissionMessageListItem, 130);
-            //msgId = PIPBOY_VOLUME_TITLE; // Need to set in fission.msg?
+            // msgId = PIPBOY_VOLUME_TITLE; // Need to set in fission.msg?
         }
         fontDrawText(gPreferencesWindowBuffer + gOffsets.width * gOffsets.row3Ytab[i] + gOffsets.rangLabelColX,
             messageItemText, gOffsets.width, gOffsets.width, _colorTable[COL_GREENISH_BROWN]);
