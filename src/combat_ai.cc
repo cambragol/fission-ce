@@ -2503,6 +2503,12 @@ Object* _ai_search_inven_weap(Object* critter, bool checkRequiredActionPoints, O
             break;
         }
 
+        if (weapon->pid == PROTO_ID_SOLAR_SCORCHER
+            && ammoGetQuantity(weapon) == 0
+            && !aiHaveAmmo(critter, weapon, nullptr)) {
+            continue;
+        }
+
         if (weapon == rightHandWeapon) {
             continue;
         }
@@ -2517,7 +2523,8 @@ Object* _ai_search_inven_weap(Object* critter, bool checkRequiredActionPoints, O
             continue;
         }
 
-        if (weaponGetAttackTypeForHitMode(weapon, HIT_MODE_RIGHT_WEAPON_PRIMARY) == ATTACK_TYPE_RANGED) {
+        if (weaponGetAttackTypeForHitMode(weapon, HIT_MODE_RIGHT_WEAPON_PRIMARY) != ATTACK_TYPE_THROW
+            && weapon->data.item.weapon.ammoTypePid >= 0) {
             if (ammoGetQuantity(weapon) == 0) {
                 if (!aiHaveAmmo(critter, weapon, nullptr)) {
                     continue;
@@ -3210,7 +3217,7 @@ static int _ai_try_attack(Object* attacker, Object* defender)
         _ai_switch_weapons(attacker, &hitMode, &weapon, defender);
     }
 
-    unsigned char rotations[800];
+    unsigned char rotations[kPathfinderMaxPathLength];
 
     Object* ammo = nullptr;
     for (int attempt = 0; attempt < 10; attempt++) {

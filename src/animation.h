@@ -6,6 +6,10 @@
 
 namespace fallout {
 
+// Maximum number of rotations returned by the pathfinder. Non-null output
+// buffers passed to _make_path/pathfinderFindPath must hold this many entries.
+constexpr int kPathfinderMaxPathLength = 800;
+
 typedef enum AnimationRequestOptions {
     ANIMATION_REQUEST_UNRESERVED = 0x01,
     ANIMATION_REQUEST_RESERVED = 0x02,

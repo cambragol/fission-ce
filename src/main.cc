@@ -372,6 +372,9 @@ static void mainLoop()
             gameHandleKey(keyCode, false);
         }
 
+        // Second Camera adjustment for combat saves
+        mapProcessPendingCameraAdjust();
+
         scriptsHandleRequests();
 
         mapHandleTransition();
