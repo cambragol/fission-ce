@@ -1764,8 +1764,8 @@ int lsgLoadGame(int mode)
                     if (lsgLoadGameInSlot(_slot_cursor) == -1) {
                         gameMouseSetCursor(MOUSE_CURSOR_ARROW);
                         soundPlayFile("iisxxxx1");
-                        strcpy(_str0, getmsg(&gLoadSaveMessageList, &gLoadSaveMessageListItem, 134));
-                        strcpy(_str1, getmsg(&gLoadSaveMessageList, &gLoadSaveMessageListItem, 135));
+                        strcpy(_str0, getmsg(&gLoadSaveMessageList, &gLoadSaveMessageListItem, 134)); // Error loading game!
+                        strcpy(_str1, getmsg(&gLoadSaveMessageList, &gLoadSaveMessageListItem, 135)); // Unable to load game.
                         const char* errBody[] = { _str1 };
                         showDialogBox(_str0, errBody, 1, 169, 116, _colorTable[COL_ORANGE], nullptr, _colorTable[COL_ORANGE], DIALOG_BOX_LARGE);
                         mapNewMap();
