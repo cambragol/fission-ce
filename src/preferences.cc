@@ -1677,11 +1677,11 @@ static int preferencesWindowInit()
     // Range Prefs Main labels
     for (i = 0; i < RANGE_PREF_COUNT; i++) {
         int msgId = messageItemId++;
+        messageItemText = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, msgId);
         // Override 'mouse sensitivity' with the new title.
         if (_usePipboyVolumeInPrefs() && i == RANGE_PREF_COUNT - 1) {
-            msgId = PIPBOY_VOLUME_TITLE;
+            messageItemText = getmsg(&gFissionMessageList, &gFissionMessageListItem, 130);
         }
-        messageItemText = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, msgId);
         fontDrawText(gPreferencesWindowBuffer + gOffsets.width * gOffsets.row3Ytab[i] + gOffsets.rangLabelColX,
             messageItemText, gOffsets.width, gOffsets.width, _colorTable[COL_GREENISH_BROWN]);
     }

@@ -354,6 +354,44 @@ static bool pngResolveLayout(int pngW, int pngH,
     return true;
 }
 
+// Reject PNG overrides whose inherited FRM frame dimensions exceed
+// the available dimensions of the corresponding PNG frame cell.
+static bool pngValidateInheritedFrameDimensions(
+    const char* pngPath,
+    int frames,
+    int rotations,
+    int frameW,
+    int frameH,
+    const InheritedFrmInfo* frm)
+{
+    if (frm == nullptr || !frm->valid) {
+        return true;
+    }
+
+    for (int rot = 0; rot < rotations; rot++) {
+        for (int f = 0; f < frames && f < MAX_INHERITED_FRAMES; f++) {
+            int inheritedW = frm->perFrameW[rot][f];
+            int inheritedH = frm->perFrameH[rot][f];
+
+            if (inheritedW > frameW || inheritedH > frameH) {
+                debugPrint(
+                    "PNG art warning: %s: inherited FRM frame "
+                    "dimensions (%dx%d) exceed PNG frame dimensions "
+                    "(%dx%d). PNG override rejected.\n",
+                    pngPath,
+                    inheritedW,
+                    inheritedH,
+                    frameW,
+                    frameH);
+
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // Computes the exact buffer size required to hold the Art structure
 // produced by pngReadArt for a given PNG + FRM pair. Both pngGetArtSize
 // and pngReadArt call this so the size reported to the cache and the size
@@ -486,6 +524,12 @@ int pngGetArtSize(const char* pngPath, const PngArtMeta* meta,
         return -1;
     }
 
+    if (!pngValidateInheritedFrameDimensions(
+            pngPath, frames, rotations, frameW, frameH,
+            frm.valid ? &frm : nullptr)) {
+        return -1;
+    }
+
     *outSize = pngComputeArtBufferSize(rotations, frames, frameW, frameH,
         frm.valid ? &frm : nullptr);
     return 0;
@@ -509,6 +553,13 @@ int pngReadArt(const char* pngPath, unsigned char* data, int dataSize,
     int rotations, frames, frameW, frameH;
     if (!pngResolveLayout(w, h, meta, frm.valid ? &frm : nullptr,
             &rotations, &frames, &frameW, &frameH)) {
+        stbi_image_free(pixels);
+        return -1;
+    }
+
+    if (!pngValidateInheritedFrameDimensions(
+            pngPath, frames, rotations, frameW, frameH,
+            frm.valid ? &frm : nullptr)) {
         stbi_image_free(pixels);
         return -1;
     }
