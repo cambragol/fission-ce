@@ -2815,40 +2815,7 @@ static void pipboyWindowRenderQuestLocationList(int selectedQuestLocation)
     gQuestTotalPages = totalPages;
 }
 
-// 0x4988A0
 // Starts the voiced-holodisk speech for a holodisk when it's first opened.
-// `audio` is the raw audio field of the holodisk's title entry
-// (holodisk->name, the same `{num}{audio}{text}` field VockFeatures reads
-// for dialogue). The title is the one entry per holodisk that never moves
-// when the body text is edited or repaginated, matching vock-fo2's tagging. It resolves through pipboySpeechLoad() on its own
-// dedicated Pip-Boy channel (gPipboySound in game_sound.cc) rather than the
-// shared dialogue channel, so holodisk narration can't be interrupted by,
-// or interrupt, an unrelated NPC's line. Gated by [sound] pipboy in
-// fission.cfg and turned off by StrictVanilla, like the rest of FISSION's
-// additions; volume is [sound] pipboy_volume. Unlike NPC float audio it
-// does not depend on the VockFeatures switch.
-//
-// This plays one clip for the whole holodisk, not one per page.
-// PIPBOY_HOLODISK_LINES_MAX paginates by a blind 35-message-ID count that
-// doesn't track sentence or paragraph boundaries: the Hubologist Teachings
-// holodisk's page 1 starts mid-sentence ("sightings of Extra-Terrestrial
-// Vehicles..."). A per-page clip would need cutting a recording at whatever
-// point the 35-count lands on, and re-cutting it whenever the text changed.
-// pipboyRenderHolodiskText() calls this only when _holodisk changes (see
-// gPipboyHolodiskAudioIndex), so pipboySpeechLoad() never re-triggers on a
-// page turn within the same disk; the clip just keeps playing while the
-// reader flips pages.
-//
-// The audio field holds a bare filename, same as dialogue (see ACERIC.MSG's
-// "{101}{fea1}{...}" or lipsLoad()'s headFileName/audioFileName split).
-// Vanilla never puts a path in a .msg field; the folder comes from context
-// instead (for dialogue, the speaking critter's head name, built in
-// lipsLoad() as SOUND\SPEECH\<headFileName>\<audioFileName>). Holodisks have
-// no critter and no per-instance folder to key off of, and unlike dialogue
-// this isn't nested under sound/speech/ at all -- gameSoundFindPipboySoundPath()
-// resolves the bare filename straight under sound/pipboy/, a sibling of
-// sound/speech/ rather than a subfolder of it, matching vock-fo2's own
-// dedicated pipboy audio folder.
 static void pipboyHolodiskUpdateAudio(const char* audio)
 {
     bool voicedHolodisksEnabled = !settings.enhancements.strict_vanilla
