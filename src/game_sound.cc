@@ -786,7 +786,7 @@ void backgroundSoundRestart(GameSoundReadLimitMode readLimitMode)
     }
 }
 
-// 
+//
 void backgroundSoundPause()
 {
     if (gBackgroundSound != nullptr) {
@@ -902,7 +902,7 @@ int speechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameS
 
     // Find the file (searches .WAV then .ACM)
     if (gameSoundFindSpeechSoundPath(path, fileName) != 0) {
-    // WAV files are read directly; ACM files go through the game's audio decoder.
+        // WAV files are read directly; ACM files go through the game's audio decoder.
         if (gGameSoundDebugEnabled) {
             debugPrint("failed because the file could not be found.\n");
         }
@@ -1347,7 +1347,7 @@ bool speechLoadFloat(const char* fileName, Object* speaker)
 
     int slotIndex = -1;
     if (speaker != nullptr) {
-    // If this speaker is already talking, reuse that slot instead of taking another one.
+        // If this speaker is already talking, reuse that slot instead of taking another one.
         for (int i = 0; i < (int)gFloatSpeechSlots.size(); i++) {
             if (gFloatSpeechSlots[i].sound != nullptr && gFloatSpeechSlots[i].speaker == speaker) {
                 slotIndex = i;
