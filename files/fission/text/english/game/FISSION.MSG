@@ -50,6 +50,7 @@
 {127}{}{PLAY AREA}
 {128}{}{} #Leave blank
 {129}{}{} #Leave blank
+{130}{}{PIPBOY VOLUME}
 
 #
 # Extended Label text

@@ -79,152 +79,65 @@ static const int gPreferencesWindowFrmIds[PREFERENCES_WINDOW_FRM_COUNT] = {
     6365 // prfdial.frm - large dial
 };
 
-// 0x6637E8
 static MessageList gPreferencesMessageList;
-
-// 0x663840
 static MessageListItem gPreferencesMessageListItem;
-
 static MessageList gFissionMessageList;
-
 static MessageListItem gFissionMessageListItem;
 
-// 0x6638C8
 static double gPreferencesTextBaseDelay2;
-
-// 0x6638D0
 static double gPreferencesBrightness1;
-
-// 0x6638D8
 static double gPreferencesBrightness2;
-
-// 0x6638E0
 static double gPreferencesTextBaseDelay1;
-
-// 0x6638E8
 static double gPreferencesMouseSensitivity1;
-
-// 0x6638F0
 static double gPreferencesMouseSensitivity2;
 
-// 0x6638F8
+static int gPreferencesPipboyVolume1;
+static int gPreferencesPipboyVolume2;
+
 static unsigned char* gPreferencesWindowBuffer;
 
-// 0x663904
 static int gPreferencesWindow;
 
-// 0x663924
 static int gPreferencesGameDifficulty2;
-
-// 0x663928
 static int gPreferencesCombatDifficulty2;
-
-// 0x66392C
 static int gPreferencesViolenceLevel2;
-
-// 0x663930
 static int gPreferencesTargetHighlight2;
-
-// 0x663934
 static int gPreferencesCombatLooks2;
-
-// 0x663938
 static int gPreferencesCombatMessages2;
-
-// 0x66393C
 static int gPreferencesCombatTaunts2;
-
-// 0x663940
 static int gPreferencesLanguageFilter2;
-
-// 0x663944
 static int gPreferencesRunning2;
-
-// 0x663948
 static int gPreferencesSubtitles2;
-
-// 0x66394C
 static int gPreferencesItemHighlight2;
-
-// 0x663950
 static int gPreferencesCombatSpeed2;
-
-// 0x663954
 static int gPreferencesPlayerSpeedup2;
-
-// 0x663958
 static int gPreferencesMasterVolume2;
-
-// 0x66395C
 static int gPreferencesMusicVolume2;
-
-// 0x663960
 static int gPreferencesSoundEffectsVolume2;
-
-// 0x663964
 static int gPreferencesSpeechVolume2;
-
-// 0x663970
 static int gPreferencesSoundEffectsVolume1;
-
-// 0x663974
 static int gPreferencesSubtitles1;
-
-// 0x663978
 static int gPreferencesLanguageFilter1;
-
-// 0x66397C
 static int gPreferencesSpeechVolume1;
-
-// 0x663980
 static int gPreferencesMasterVolume1;
-
-// 0x663984
 static int gPreferencesPlayerSpeedup1;
-
-// 0x663988
 static int gPreferencesCombatTaunts1;
-
-// 0x663990
 static int gPreferencesMusicVolume1;
-
-// 0x663998
 static int gPreferencesRunning1;
-
-// 0x66399C
 static int gPreferencesCombatSpeed1;
-
-// 0x6639A0
-static int _plyrspdbid;
-
-// 0x6639A4
 static int gPreferencesItemHighlight1;
 
-// 0x6639A8
+static int _plyrspdbid;
 static bool _changed;
-
 static bool _graphics_changed;
-
 static bool _widescreen_changed;
-
 static bool _play_area_changed;
 
-// 0x6639AC
 static int gPreferencesCombatMessages1;
-
-// 0x6639B0
 static int gPreferencesTargetHighlight1;
-
-// 0x6639B4
 static int gPreferencesCombatDifficulty1;
-
-// 0x6639B8
 static int gPreferencesViolenceLevel1;
-
-// 0x6639BC
 static int gPreferencesGameDifficulty1;
-
-// 0x6639C0
 static int gPreferencesCombatLooks1;
 
 static int gPreferencesFullscreen1;
@@ -280,6 +193,11 @@ static PreferenceDescription gPreferenceDescriptions[PREF_COUNT] = {
     { 2, 0, 374, 400, 0, 0, { 207, 223, 0, 0 }, 0, GAME_CONFIG_BRIGHTNESS_KEY, 1.0, 1.17999267578125, nullptr },
     { 2, 0, 374, 451, 0, 0, { 207, 218, 0, 0 }, 0, GAME_CONFIG_MOUSE_SENSITIVITY_KEY, 1.0, 2.5, nullptr },
 };
+
+static bool _usePipboyVolumeInPrefs()
+{
+    return !settings.enhancements.strict_vanilla;
+}
 
 static FrmImage _preferencesFrmImages[PREFERENCES_WINDOW_FRM_COUNT];
 static int _oldFont;
@@ -515,6 +433,28 @@ int preferencesInit()
         gPreferenceDescriptions[10].valuePtr = &gPreferencesCombatLooks1;
     }
 
+    if (_usePipboyVolumeInPrefs()) {
+        // Swap Brightness <-> (Mouse Sensitivity / Pip-Boy Volume) visually.
+        std::swap(gOffsets.preferencePositions[PREF_BRIGHTNESS],
+            gOffsets.preferencePositions[PREF_MOUSE_SENSITIVIY]);
+        // Title-drawing loop uses row3Ytab, so swap those too.
+        std::swap(gOffsets.row3Ytab[RANGE_PREF_COUNT - 2],
+            gOffsets.row3Ytab[RANGE_PREF_COUNT - 1]);
+
+        // Repurpose PREF_MOUSE_SENSITIVIY as a Pip-Boy Volume slider with
+        // exactly the same label set / range / layout as the other volume
+        // sliders (off / quiet / normal / loud).
+        PreferenceDescription* pb = &gPreferenceDescriptions[PREF_MOUSE_SENSITIVIY];
+        pb->valuesCount = 4;
+        pb->labelIds[0] = 202;
+        pb->labelIds[1] = 221;
+        pb->labelIds[2] = 209;
+        pb->labelIds[3] = 222;
+        pb->minValue = 0.0;
+        pb->maxValue = (double)VOLUME_MAX;
+        pb->valuePtr = &gPreferencesPipboyVolume1;
+    }
+
     return 0;
 }
 
@@ -555,6 +495,10 @@ static void _SetSystemPrefs()
     gPreferencesBrightness1 = settings.preferences.brightness;
     gPreferencesMouseSensitivity1 = settings.preferences.mouse_sensitivity;
 
+    if (_usePipboyVolumeInPrefs()) {
+        gPreferencesPipboyVolume1 = settings.sound.pipboy_volume;
+    }
+
     _JustUpdate_();
 }
 
@@ -591,6 +535,7 @@ static void _SaveSettings()
     gPreferencesBrightness2 = gPreferencesBrightness1;
     gPreferencesSoundEffectsVolume2 = gPreferencesSoundEffectsVolume1;
     gPreferencesMouseSensitivity2 = gPreferencesMouseSensitivity1;
+    gPreferencesPipboyVolume2 = gPreferencesPipboyVolume1;
     gPreferencesSpeechVolume2 = gPreferencesSpeechVolume1;
 }
 
@@ -627,6 +572,7 @@ static void _RestoreSettings()
     gPreferencesBrightness1 = gPreferencesBrightness2;
     gPreferencesSoundEffectsVolume1 = gPreferencesSoundEffectsVolume2;
     gPreferencesMouseSensitivity1 = gPreferencesMouseSensitivity2;
+    gPreferencesPipboyVolume1 = gPreferencesPipboyVolume2;
     gPreferencesSpeechVolume1 = gPreferencesSpeechVolume2;
 
     _JustUpdate_();
@@ -662,6 +608,7 @@ static void preferencesSetDefaults(bool updateUi)
     gPreferencesTextBaseDelay1 = 3.5;
     gPreferencesBrightness1 = 1.0;
     gPreferencesMouseSensitivity1 = 1.0;
+    gPreferencesPipboyVolume1 = 22281;
     gPreferencesMasterVolume1 = 22281;
     gPreferencesMusicVolume1 = 22281;
     gPreferencesSoundEffectsVolume1 = 22281;
@@ -712,7 +659,11 @@ static void _JustUpdate_()
     gPreferencesSoundEffectsVolume1 = std::clamp(gPreferencesSoundEffectsVolume1, 0, VOLUME_MAX);
     gPreferencesSpeechVolume1 = std::clamp(gPreferencesSpeechVolume1, 0, VOLUME_MAX);
     gPreferencesBrightness1 = std::clamp(gPreferencesBrightness1, 1.0, 1.17999267578125);
-    gPreferencesMouseSensitivity1 = std::clamp(gPreferencesMouseSensitivity1, 1.0, 2.5);
+    if (_usePipboyVolumeInPrefs()) {
+        gPreferencesPipboyVolume1 = std::clamp(gPreferencesPipboyVolume1, 0, VOLUME_MAX);
+    } else {
+        gPreferencesMouseSensitivity1 = std::clamp(gPreferencesMouseSensitivity1, 1.0, 2.5);
+    }
 
     textObjectsSetBaseDelay(gPreferencesTextBaseDelay1);
 
@@ -727,6 +678,9 @@ static void _JustUpdate_()
     soundEffectsSetVolume(gPreferencesSoundEffectsVolume1);
     speechSetVolume(gPreferencesSpeechVolume1);
     mouseSetSensitivity(gPreferencesMouseSensitivity1);
+    if (_usePipboyVolumeInPrefs()) {
+        pipboySpeechSetVolume(gPreferencesPipboyVolume1);
+    }
     colorSetBrightness(gPreferencesBrightness1);
     applyPlayAreaResolution();
 }
@@ -1141,14 +1095,24 @@ static void _UpdateThing(int index)
             break;
         }
         case PREF_MOUSE_SENSITIVIY: {
-            gPreferencesMouseSensitivity1 = std::clamp(gPreferencesMouseSensitivity1, 1.0, 2.5);
-            int x = (int)((gPreferencesMouseSensitivity1 - meta->minValue) * (gOffsets.rangeSliderWidth / (meta->maxValue - meta->minValue)) + gOffsets.rangeStartX);
-            // Use knobY from offsets instead of meta->knobY
-            blitBufferToBufferTrans(_preferencesFrmImages[PREFERENCES_WINDOW_FRM_KNOB_OFF].getData(),
+            int x;
+            if (_usePipboyVolumeInPrefs()) {
+                gPreferencesPipboyVolume1 = std::clamp(gPreferencesPipboyVolume1, 0, VOLUME_MAX);
+                x = (int)((gPreferencesPipboyVolume1 - meta->minValue) * (gOffsets.rangeSliderWidth / (meta->maxValue - meta->minValue))
+                    + gOffsets.rangeStartX);
+            } else {
+                gPreferencesMouseSensitivity1 = std::clamp(gPreferencesMouseSensitivity1, 1.0, 2.5);
+                x = (int)((gPreferencesMouseSensitivity1 - meta->minValue) * (gOffsets.rangeSliderWidth / (meta->maxValue - meta->minValue))
+                    + gOffsets.rangeStartX);
+            }
+            blitBufferToBufferTrans(
+                _preferencesFrmImages[PREFERENCES_WINDOW_FRM_KNOB_OFF].getData(),
                 21, 12, 21,
                 gPreferencesWindowBuffer + pitch * knobY + x,
                 pitch);
-            mouseSetSensitivity(gPreferencesMouseSensitivity1);
+            if (!_usePipboyVolumeInPrefs()) {
+                mouseSetSensitivity(gPreferencesMouseSensitivity1);
+            }
             break;
         }
         }
@@ -1246,7 +1210,11 @@ int _SavePrefs(bool save)
     settings.sound.speech_volume = gPreferencesSpeechVolume1;
 
     settings.preferences.brightness = gPreferencesBrightness1;
-    settings.preferences.mouse_sensitivity = gPreferencesMouseSensitivity1;
+    if (_usePipboyVolumeInPrefs()) {
+        settings.sound.pipboy_volume = gPreferencesPipboyVolume1;
+    } else {
+        settings.preferences.mouse_sensitivity = gPreferencesMouseSensitivity1;
+    }
 
     if (save) {
         settingsSave();
@@ -1614,8 +1582,14 @@ static int preferencesWindowInit()
 
     // Range Prefs Main labels
     for (i = 0; i < RANGE_PREF_COUNT; i++) {
-        messageItemText = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, messageItemId++);
-        fontDrawText(gPreferencesWindowBuffer + gOffsets.width * gOffsets.row3Ytab[i] + gOffsets.rangLabelColX, messageItemText, gOffsets.width, gOffsets.width, _colorTable[COL_GREENISH_BROWN]);
+        int msgId = messageItemId++;
+        messageItemText = getmsg(&gPreferencesMessageList, &gPreferencesMessageListItem, msgId);
+        // Override 'mouse sensitivity' with the new title.
+        if (_usePipboyVolumeInPrefs() && i == RANGE_PREF_COUNT - 1) {
+            messageItemText = getmsg(&gFissionMessageList, &gFissionMessageListItem, 130);
+        }
+        fontDrawText(gPreferencesWindowBuffer + gOffsets.width * gOffsets.row3Ytab[i] + gOffsets.rangLabelColX,
+            messageItemText, gOffsets.width, gOffsets.width, _colorTable[COL_GREENISH_BROWN]);
     }
 
     // DEFAULT
@@ -2243,7 +2217,9 @@ static void _DoThing(int eventCode)
             value = gPreferencesBrightness1;
             break;
         case PREF_MOUSE_SENSITIVIY:
-            value = gPreferencesMouseSensitivity1;
+            value = _usePipboyVolumeInPrefs()
+                ? (double)gPreferencesPipboyVolume1
+                : gPreferencesMouseSensitivity1;
             break;
         default:
             value = *valuePtr;
@@ -2364,7 +2340,13 @@ static void _DoThing(int eventCode)
                 colorSetBrightness(newValue);
                 break;
             case PREF_MOUSE_SENSITIVIY:
-                gPreferencesMouseSensitivity1 = newValue;
+                if (_usePipboyVolumeInPrefs()) {
+                    gPreferencesPipboyVolume1 = (int)newValue;
+                    pipboySpeechSetVolume(gPreferencesPipboyVolume1);
+                    redrawLabels = true;
+                } else {
+                    gPreferencesMouseSensitivity1 = newValue;
+                }
                 break;
             }
 

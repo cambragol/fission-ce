@@ -1,0 +1,19 @@
+[Area 0]               ; Golgotha
+area_name=Golgotha
+world_pos=935,992
+start_state=Off
+size=Small
+townmap_art_idx=-1
+townmap_label_art_idx=-1
+entrance_0=On,345,230,New Reno Golgatha,-1,-1,0 ; extra 0 removed
+
+
+[Area 1]		; Special Encounter Whale
+area_name=Special Whale
+world_pos=120,350
+start_state=Off
+lock_state=Off
+size=Small
+townmap_art_idx=-1
+townmap_label_art_idx=-1
+entrance_0=On,345,230,Special Whale Encounter,-1,-1,0 ; extra 0 removed

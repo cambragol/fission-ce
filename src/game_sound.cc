@@ -44,79 +44,37 @@ typedef enum SoundEffectActionType {
     SOUND_EFFECT_ACTION_TYPE_PASSIVE,
 } SoundEffectActionType;
 
-// 0x5035BC
 static char _aSoundSfx[] = "sound\\sfx\\";
-
-// 0x5035C8
 static char _aSoundMusic_0[] = "sound\\music\\";
-
-// 0x5035D8
 static char _aSoundSpeech_0[] = "sound\\speech\\";
-
-// FISSION-VOCK ADD: loose-file base path for the dedicated Pip-Boy channel
-// -- sound/pipboy/, a sibling of sound/speech/ rather than a subfolder of
-// it. Pip-Boy narration isn't a critter's spoken line (no head, no
-// lip-sync), so it doesn't belong under the same root dialogue and floats
-// share -- see gameSoundFindPipboySoundPath() below.
 static char _aSoundPipboy_0[] = "sound\\pipboy\\";
-
-// 0x518E30
 static bool gGameSoundInitialized = false;
-
-// 0x518E34
 static bool gGameSoundDebugEnabled = false;
-
-// 0x518E38
 static bool gMusicEnabled = false;
-
-// 0x518E3C
 static int _gsound_background_df_vol = 0;
-
-// 0x518E40
 static int _gsound_background_fade = 0;
-
-// 0x518E44
 static bool gSpeechEnabled = false;
-
-// 0x518E48
 static bool gSoundEffectsEnabled = false;
 
 // number of active effects (max 4)
 static int _gsound_active_effect_counter;
 
-// 0x518E50
 // background music
 static Sound* gBackgroundSound = nullptr;
 
-// 0x518E54
 static Sound* gSpeechSound = nullptr;
-
-// FISSION-VOCK ADD: dedicated single-slot channel for Pip-Boy holodisk
-// narration -- see pipboySpeechLoad()/pipboySpeechDelete() below and
-// PIPBOY_SPEECH_MAX_COUNT in audio_engine.cc.
 static Sound* gPipboySound = nullptr;
 
-// 0x518E58
 static SoundEndCallback* gBackgroundSoundEndCallback = nullptr;
-
-// 0x518E5C
 static SoundEndCallback* gSpeechEndCallback = nullptr;
 
-// Independent pool for non-dialog floating speech, separate from the single
-// gSpeechSound slot dialogue uses. Dialogue genuinely is single-voice (only
-// one NPC's window can be open at a time), but floats from different NPCs
-// (combat barks, ambient chatter, etc) should be able to overlap instead of
-// each new one cutting off whatever float is already playing.
+// Float Speech pool
 typedef struct FloatSpeechSlot {
     Sound* sound;
     Object* speaker;
     unsigned int allocSeq;
 } FloatSpeechSlot;
 
-// FISSION-VOCK ADD: sized once in gameSoundInit() from [vock-features]
-// FloatAudioChannels in game.cfg (settings.mod_settings.float_audio_channels),
-// then never resized -- see AUDIO_ENGINE_SOUND_BUFFERS in audio_engine.cc,
-// which reserves mixer buffer slots for this same count.
 static std::vector<FloatSpeechSlot> gFloatSpeechSlots;
 static unsigned int gFloatSpeechAllocSeq = 0;
 
@@ -144,41 +102,19 @@ static GameSoundStorageType _background_storage_requested = GSOUND_STORAGE_INVAL
 // 0x518E70
 static GameSoundLoopingMode _background_loop_requested = GSOUND_LOOPING_INVALID;
 
-// 0x518E74
 static char* _sound_sfx_path = _aSoundSfx;
-
-// 0x518E78
 static char* _sound_music_path1 = nullptr;
-
-// 0x518E7C
 static char* _sound_music_path2 = nullptr;
-
-// 0x518E80
 static char* _sound_speech_path = _aSoundSpeech_0;
-
-// FISSION-VOCK ADD: loose-file base path for pipboySpeechLoad(), parallel
-// to _sound_speech_path above but rooted at sound/pipboy/.
 static char* _sound_pipboy_path = _aSoundPipboy_0;
 
-// 0x518E84
 static int gMasterVolume = VOLUME_MAX;
-
-// 0x518E88
 int gMusicVolume = VOLUME_MAX;
-
-// 0x518E8C
 static int gSpeechVolume = VOLUME_MAX;
-
-// 0x518E90
 static int gSoundEffectsVolume = VOLUME_MAX;
-
-// 0x518E94
+static int gPipboyVolume = VOLUME_MAX;
 static int _detectDevices = -1;
-
-// 0x518E98
 static int _lastTime_1 = 0;
-
-// 0x596FB5
 static char _sfx_file_name[13];
 
 // NOTE: I'm mot sure about it's size. Why not MAX_PATH?
@@ -212,7 +148,6 @@ static void speechCallback(void* userData, int event);
 static void pipboyCallback(void* userData, int event);
 static void floatSpeechCallback(void* userData, int event);
 static int _gsound_calc_float_volume(Object* speaker);
-static int _gsound_calc_pipboy_volume();
 static void backgroundSoundCallback(void* userData, int event);
 static void soundEffectCallback(void* userData, int event);
 static int _gsound_background_allocate(Sound** outSound, GameSoundStorageType storageType, GameSoundLoopingMode loopingMode);
@@ -254,11 +189,6 @@ int gameSoundInit()
         debugPrint("Initializing sound system...");
     }
 
-    // FISSION-VOCK ADD: size the float-speech pool from [vock-features]
-    // FloatAudioChannels (game.cfg) once, before soundInit() below starts
-    // the audio engine's mixer callback thread -- see
-    // AUDIO_ENGINE_SOUND_BUFFERS in audio_engine.cc, which derives its own
-    // budget from this same setting.
     int floatAudioChannels = settings.mod_settings.float_audio_channels;
     if (floatAudioChannels < 1) {
         floatAudioChannels = 1;
@@ -393,13 +323,15 @@ int gameSoundInit()
     gSpeechVolume = settings.sound.speech_volume;
     speechSetVolume(gSpeechVolume);
 
+    gPipboyVolume = settings.sound.pipboy_volume;
+    pipboySpeechSetVolume(gPipboyVolume);
+
     _gsound_background_fade = 0;
     gBackgroundSoundFileName[0] = '\0';
 
     return 0;
 }
 
-// 0x450164
 void gameSoundReset()
 {
     if (!gGameSoundInitialized) {
@@ -436,7 +368,6 @@ void gameSoundReset()
     return;
 }
 
-// 0x450244
 int gameSoundExit()
 {
     if (!gGameSoundInitialized) {
@@ -463,9 +394,6 @@ int gameSoundExit()
     return 0;
 }
 
-// NOTE: Inlined.
-//
-// 0x4502BC
 void soundEffectsEnable()
 {
     if (gGameSoundInitialized) {
@@ -473,9 +401,6 @@ void soundEffectsEnable()
     }
 }
 
-// NOTE: Inlined.
-//
-// 0x4502D0
 void soundEffectsDisable()
 {
     if (gGameSoundInitialized) {
@@ -483,13 +408,12 @@ void soundEffectsDisable()
     }
 }
 
-// 0x4502E4
 int soundEffectsIsEnabled()
 {
     return gSoundEffectsEnabled;
 }
 
-// 0x4502EC
+// Master volume affects the whole game. A zero value also pauses background music.
 int gameSoundSetMasterVolume(int volume)
 {
     if (!gGameSoundInitialized) {
@@ -526,13 +450,11 @@ int gameSoundSetMasterVolume(int volume)
     return 0;
 }
 
-// 0x450410
 int gameSoundGetMasterVolume()
 {
     return gMasterVolume;
 }
 
-// 0x450418
 int soundEffectsSetVolume(int volume)
 {
     if (!gGameSoundInitialized || volume < VOLUME_MIN || volume > VOLUME_MAX) {
@@ -547,15 +469,11 @@ int soundEffectsSetVolume(int volume)
     return 0;
 }
 
-// 0x450454
 int soundEffectsGetVolume()
 {
     return gSoundEffectsVolume;
 }
 
-// NOTE: Inlined.
-//
-// 0x45045C
 void backgroundSoundDisable()
 {
     if (gGameSoundInitialized) {
@@ -567,9 +485,6 @@ void backgroundSoundDisable()
     }
 }
 
-// NOTE: Inlined.
-//
-// 0x450488
 void backgroundSoundEnable()
 {
     if (gGameSoundInitialized) {
@@ -581,13 +496,12 @@ void backgroundSoundEnable()
     }
 }
 
-// 0x4504D4
 int backgroundSoundIsEnabled()
 {
     return gMusicEnabled;
 }
 
-// 0x4504DC
+// Music has its own volume, separate from the master setting and movie/pipboy audio.
 void backgroundSoundSetVolume(int volume)
 {
     if (!gGameSoundInitialized) {
@@ -604,7 +518,6 @@ void backgroundSoundSetVolume(int volume)
     gMusicVolume = volume;
 
     if (_gsound_background_df_vol) {
-        // NOTE: Uninline.
         backgroundSoundEnable();
         _gsound_background_df_vol = 0;
     }
@@ -621,20 +534,17 @@ void backgroundSoundSetVolume(int volume)
 
     if (gMusicEnabled) {
         if (volume == 0 || gameSoundGetMasterVolume() == 0) {
-            // NOTE: Uninline.
             backgroundSoundDisable();
             _gsound_background_df_vol = 1;
         }
     }
 }
 
-// 0x450618
 int backgroundSoundGetVolume()
 {
     return gMusicVolume;
 }
 
-//
 int _gsound_background_volume_get_set(int volume)
 {
     int oldMusicVolume = gMusicVolume;
@@ -642,15 +552,11 @@ int _gsound_background_volume_get_set(int volume)
     return oldMusicVolume;
 }
 
-// 0x450650
 void backgroundSoundSetEndCallback(SoundEndCallback* callback)
 {
     gBackgroundSoundEndCallback = callback;
 }
 
-// NOTE: There are no references to this function.
-//
-// 0x450670
 int backgroundSoundGetDuration()
 {
     return soundGetDuration(gBackgroundSound);
@@ -682,6 +588,8 @@ int backgroundSoundGetDuration()
 
     0x45067C
 */
+
+// Loads music by name. The lookup helper supports both loose files and files inside game archives.
 int backgroundSoundLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameSoundStorageType storageType, GameSoundLoopingMode loopingMode)
 {
     int rc;
@@ -790,6 +698,7 @@ int backgroundSoundLoad(const char* fileName, GameSoundReadLimitMode readLimitMo
 
     if (readLimitMode == GSOUND_LIMIT_BEFORE) {
         rc = soundSetReadLimit(gBackgroundSound, 0x40000);
+        // This mode limits how much is read before playback starts. Other modes set the limit after loading.
         if (rc != SOUND_NO_ERROR) {
             if (gGameSoundDebugEnabled) {
                 debugPrint("unable to set read limit ");
@@ -841,7 +750,7 @@ int backgroundSoundLoad(const char* fileName, GameSoundReadLimitMode readLimitMo
     return 0;
 }
 
-// 0x450A08
+// With "gapless_music" enalbed, avoid reloading a track that is already playing.
 int _gsound_background_play_level_music(const char* fileName, GameSoundReadLimitMode readLimitMode)
 {
     if (backgoundSoundIsPlaying() && settings.enhancements.gapless_music && !settings.enhancements.strict_vanilla) {
@@ -853,7 +762,6 @@ int _gsound_background_play_level_music(const char* fileName, GameSoundReadLimit
     return backgroundSoundLoad(fileName, readLimitMode, GSOUND_STREAM, GSOUND_LOOP);
 }
 
-// 0x450AB4
 void backgroundSoundDelete()
 {
     if (gGameSoundInitialized && gMusicEnabled && gBackgroundSound) {
@@ -869,7 +777,6 @@ void backgroundSoundDelete()
     }
 }
 
-// 0x450B0C
 void backgroundSoundRestart(GameSoundReadLimitMode readLimitMode)
 {
     if (gBackgroundSoundFileName[0] != '\0') {
@@ -880,7 +787,7 @@ void backgroundSoundRestart(GameSoundReadLimitMode readLimitMode)
     }
 }
 
-// 0x450B50
+//
 void backgroundSoundPause()
 {
     if (gBackgroundSound != nullptr) {
@@ -888,7 +795,6 @@ void backgroundSoundPause()
     }
 }
 
-// 0x450B64
 void backgroundSoundResume()
 {
     if (gBackgroundSound != nullptr) {
@@ -902,9 +808,6 @@ bool backgoundSoundIsPlaying()
     return gBackgroundSound != nullptr;
 }
 
-// NOTE: Inlined.
-//
-// 0x450B78
 void speechDisable()
 {
     if (gGameSoundInitialized) {
@@ -915,9 +818,6 @@ void speechDisable()
     }
 }
 
-// NOTE: Inlined.
-//
-// 0x450BC0
 void speechEnable()
 {
     if (gGameSoundInitialized) {
@@ -927,13 +827,11 @@ void speechEnable()
     }
 }
 
-// 0x450BE0
 int speechIsEnabled()
 {
     return gSpeechEnabled;
 }
 
-// 0x450BE8
 void speechSetVolume(int volume)
 {
     if (!gGameSoundInitialized) {
@@ -956,13 +854,11 @@ void speechSetVolume(int volume)
     }
 }
 
-// 0x450C5C
 int speechGetVolume()
 {
     return gSpeechVolume;
 }
 
-// 0x450C64
 int _gsound_speech_volume_get_set(int volume)
 {
     int oldVolume = gSpeechVolume;
@@ -970,19 +866,17 @@ int _gsound_speech_volume_get_set(int volume)
     return oldVolume;
 }
 
-// 0x450C74
 void speechSetEndCallback(SoundEndCallback* callback)
 {
     gSpeechEndCallback = callback;
 }
 
-// 0x450C94
 int speechGetDuration()
 {
     return soundGetDuration(gSpeechSound);
 }
 
-// 0x450CA0
+// Dialogue has its own enable switch and volume, separate from music(background) and Pip-Boy audio.
 int speechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameSoundStorageType storageType, GameSoundLoopingMode loopingMode)
 {
     char path[COMPAT_MAX_PATH + 1];
@@ -1009,6 +903,7 @@ int speechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameS
 
     // Find the file (searches .WAV then .ACM)
     if (gameSoundFindSpeechSoundPath(path, fileName) != 0) {
+        // WAV files are read directly; ACM files go through the game's audio decoder.
         if (gGameSoundDebugEnabled) {
             debugPrint("failed because the file could not be found.\n");
         }
@@ -1037,19 +932,6 @@ int speechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameS
         gSpeechSound->isWav = true;
     } else {
         // ACM - explicitly set decompressing I/O.
-        //
-        // FISSION-VOCK FIX: gameSoundInit() installs the plain, non-decompressing
-        // gameSoundFileOpen/Read/GetSize as the *global default* sound I/O
-        // (see the soundSetDefaultFileIO call after audioInit() runs) -- that
-        // default is deliberately dumb, and every caller that needs ACM
-        // decompression is expected to opt back into audioOpen/audioRead via
-        // soundSetFileIO, exactly like backgroundSoundLoad ("Using ACM I/O")
-        // and soundEffectLoad already do. Upstream fallout2-ce's speechLoad
-        // did this unconditionally too. This branch used to just keep
-        // whatever I/O soundAllocate() copied from the global default,
-        // assuming it was audioOpen -- it isn't, so ACM speech was read as
-        // raw compressed bytes straight into the playback buffer (audible as
-        // white noise) instead of being decoded through the SoundDecoder.
         if (gGameSoundDebugEnabled) {
             debugPrint("speechLoad: Found ACM file: %s\n", path);
         }
@@ -1078,20 +960,6 @@ int speechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameS
         }
     }
 
-    // FISSION-VOCK FIX: speechCallback() (which sets gSpeechSound = nullptr on
-    // SOUND_CALLBACK_EVENT_DONE) was fully implemented but never actually
-    // registered here, unlike backgroundSoundLoad()'s equivalent
-    // soundSetCallback(gBackgroundSound, backgroundSoundCallback, ...) a few
-    // lines up. Without it, when a speech sound finishes naturally, the
-    // background tick (soundContinueAll() -> soundContinue()) frees the
-    // underlying Sound via soundDelete(), but gSpeechSound is never told and
-    // is left dangling. The next speechLoad() call's speechDelete() then
-    // calls soundDelete() on that already-freed pointer -- a heap
-    // use-after-free, confirmed via AddressSanitizer (soundDelete ->
-    // speechDelete -> speechLoad, freed by a prior soundContinueAll() background
-    // tick). Registering the callback here lets gSpeechSound get nulled out
-    // the same way gBackgroundSound already does, so speechDelete() sees a
-    // clean nullptr instead of a dangling pointer once playback has ended.
     rc = soundSetCallback(gSpeechSound, speechCallback, nullptr);
     if (rc != SOUND_NO_ERROR) {
         if (gGameSoundDebugEnabled) {
@@ -1144,7 +1012,6 @@ int speechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameS
     return 0;
 }
 
-// 0x450F8C
 int _gsound_speech_play_preloaded()
 {
     if (!gGameSoundInitialized) {
@@ -1181,7 +1048,6 @@ int _gsound_speech_play_preloaded()
     return 0;
 }
 
-// 0x451024
 void speechDelete()
 {
     if (gGameSoundInitialized && gSpeechEnabled) {
@@ -1192,11 +1058,6 @@ void speechDelete()
     }
 }
 
-// FISSION-VOCK ADD: mirrors speechCallback() -- lets gPipboySound get
-// nulled out when playback ends naturally, so pipboySpeechDelete() never
-// sees a dangling pointer freed by a prior soundContinueAll() background
-// tick (see the FISSION-VOCK FIX comment on speechCallback()'s registration
-// in speechLoad() above for the use-after-free this pattern avoids).
 static void pipboyCallback(void* userData, int event)
 {
     if (event == SOUND_CALLBACK_EVENT_DONE) {
@@ -1204,27 +1065,7 @@ static void pipboyCallback(void* userData, int event)
     }
 }
 
-// Gain for the dedicated Pip-Boy narration channel: [vock-features]
-// PipboyVolume / VOLUME_MAX, layered multiplicatively on top of the Speech
-// Volume Preferences slider -- same relationship the float pool's Volume
-// key has to the Sound Effects slider (see the comment above
-// _gsound_calc_float_volume_gain()).
-static int _gsound_calc_pipboy_volume()
-{
-    int baseVolume = speechGetVolume();
-    double gain = (double)settings.mod_settings.pipboy_volume / VOLUME_MAX;
-    return (int)(baseVolume * gain);
-}
-
-// FISSION-VOCK ADD: dedicated channel for Pip-Boy holodisk narration,
-// mirroring speechLoad() but against gPipboySound instead of gSpeechSound
-// so a holodisk's audio can't be interrupted by, or interrupt, dialogue --
-// see PIPBOY_SPEECH_MAX_COUNT in audio_engine.cc for the extra mixer buffer
-// this reserves. Resolves fileName under sound/pipboy/ via
-// gameSoundFindPipboySoundPath() -- a sibling of sound/speech/, not a
-// subfolder of it, since Pip-Boy narration isn't dialogue. Callers pass a
-// bare filename with no folder prefix -- see pipboyHolodiskUpdateAudio()
-// in pipboy.cc.
+// Pip-Boy audio is kept separate from speech/dialogue so its volume can be adjusted independntly.
 int pipboySpeechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameSoundStorageType storageType, GameSoundLoopingMode loopingMode)
 {
     char path[COMPAT_MAX_PATH + 1];
@@ -1235,7 +1076,7 @@ int pipboySpeechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode,
         return -1;
     }
 
-    if (!settings.mod_settings.pipboy_audio) {
+    if (!settings.sound.pipboy) {
         return -1;
     }
 
@@ -1356,7 +1197,7 @@ static int pipboySpeechPlay()
         debugPrint(" playing ");
     }
 
-    soundSetVolume(gPipboySound, (int)(_gsound_calc_pipboy_volume() * 0.69));
+    soundSetVolume(gPipboySound, (int)(gPipboyVolume * 0.69));
 
     if (soundPlay(gPipboySound) != 0) {
         if (gGameSoundDebugEnabled) {
@@ -1379,6 +1220,31 @@ void pipboySpeechDelete()
     }
 }
 
+void pipboySpeechSetVolume(int volume)
+{
+    if (!gGameSoundInitialized) {
+        return;
+    }
+
+    if (volume < VOLUME_MIN || volume > VOLUME_MAX) {
+        if (gGameSoundDebugEnabled) {
+            debugPrint("Requested pipboy volume out of range.\n");
+        }
+        return;
+    }
+
+    gPipboyVolume = volume;
+
+    if (gPipboySound != nullptr) {
+        soundSetVolume(gPipboySound, (int)(volume * 0.69));
+    }
+}
+
+int pipboySpeechGetVolume()
+{
+    return gPipboyVolume;
+}
+
 void floatSpeechCallback(void* userData, int event)
 {
     if (event == SOUND_CALLBACK_EVENT_DONE) {
@@ -1388,48 +1254,6 @@ void floatSpeechCallback(void* userData, int event)
     }
 }
 
-// Scales soundEffectsGetVolume() by distance between the speaking object
-// and the player, then by the [vock-features] FloatVolume knob below.
-// Elevation is always checked first and short-circuits to silence -- tile
-// distance alone can't tell floors apart. FloatVolume is tied to the Sound
-// Effects Volume Preferences slider rather than the dialog speech slider --
-// there's no dedicated float-volume Preferences UI; a config-only
-// float_speech_volume existed briefly and was removed for exactly that
-// reason. FloatVolume below is different in kind, not just a revival of
-// that: it's a linear multiplier *on top of* the SFX slider (VOLUME_MAX =
-// unity, matches the slider exactly) rather than a replacement for it, so
-// it can't be used to make floats louder than SFX or to silence SFX
-// without also silencing floats.
-//
-// Distance falloff: full gain out to half of refDistance, then a straight
-// ramp down to an exact 0.0 at refDistance itself, silent beyond it --
-// gain = clamp(2 * (1 - distance/refDistance), 0, 1), where refDistance =
-// Perception x [vock-features] FloatDistancePerPerception
-// (settings.mod_settings.float_distance_per_perception, default 2). Started
-// as a pure ramp from distance 0 (see commit fef10eb) with no plateau; the
-// plateau was added after text-scramble clarity (which shares this same
-// formula, see gameSoundCalcFloatClarity() below) turned out to garble text
-// immediately at almost any distance without one -- see git history around
-// FLOAT_SPEECH_CLARITY_GAIN_FLOOR/CEILING for that detour, which is now
-// folded directly into this shared formula instead of being a
-// clarity-only remap. Text scrambling uses its own independent
-// TextScrambleDistancePerPerception/TextScrambleObstructionDampening
-// instead of these -- see _gsound_calc_float_gain()'s comment. A
-// config-selectable choice of curve-shaped alternatives
-// (vanilla-ambient-SFX-mirroring via _gsound_compute_relative_volume()
-// below, inverse-distance, sigmoid, logarithmic) was explored even
-// earlier and removed again in favor of always using one shared formula --
-// see git history around FLOAT_SPEECH_DISTANCE_FORMULA_VANILLA/INVERSE/
-// SIGMOID/LOG and the DistanceFormula game.cfg key for that detour.
-
-// Returns true if a solid obstacle sits between speaker and gDude, using
-// the same straight-line raycast the obj_can_see_obj sfall opcode uses (see
-// opObjectCanSeeObject() in interpreter_extra.cc) -- when the line is
-// clear, the walk reaches gDude itself and sets *obstaclePtr to gDude;
-// anything else means something blocked it first. Vanilla's own
-// obj_can_hear_obj never did this check (elevation + perception radius
-// only), so this is new territory for "hearing" specifically, not a gap in
-// an existing vanilla feature.
 static bool _gsound_float_is_obstructed(Object* speaker)
 {
     if (speaker->tile == -1 || gDude->tile == -1) {
@@ -1441,23 +1265,7 @@ static bool _gsound_float_is_obstructed(Object* speaker)
     return obstacle != gDude;
 }
 
-// Pure distance-based gain factor in [0.0, 1.0] -- 1.0 is full volume, 0.0
-// is elevation-mismatched/inaudible/out of range. Takes
-// distancePerPerception and obstructionDampening as parameters (rather
-// than reading fixed settings) so volume and text-scramble clarity can
-// each define their own effective range and obstruction dampening while
-// sharing the same falloff shape and raycast logic, without duplicating
-// either in two places.
-//
-// Shape: full gain (1.0) out to half of refDistance, then a straight linear
-// ramp down to an exact 0.0 at refDistance itself. Not a plain ramp from
-// distance 0 -- ramping from the speaker's own tile made text-scramble
-// clarity (the other caller of this function) garble text a little at
-// almost any distance, reading as "scrambling starts right next to the
-// speaker" instead of "stays clear, then fades out near the edge of
-// range." Volume gets the same plateau for consistency -- both callers
-// share one formula, only refDistance and obstructionDampening differ
-// between them.
+// Floating speech gets quieter with distance and can be muffled when something blocks the path to the player.
 static double _gsound_calc_float_gain(Object* speaker, int distancePerPerception, int obstructionDampening)
 {
     if (speaker == nullptr || gDude == nullptr) {
@@ -1475,18 +1283,9 @@ static double _gsound_calc_float_gain(Object* speaker, int distancePerPerception
 
     int distance = objectGetDistanceBetween(speaker, gDude);
 
-    // Equivalent to remapping the plain ramp (1 - distance/refDistance)
-    // through a [0.0, 0.5] floor/ceiling: doubling it means gain is already
-    // >= 1.0 (clamped) for any distance <= refDistance/2, and only actually
-    // ramps down over the second half of refDistance.
     double gain = std::clamp(2.0 * (1.0 - (double)distance / (double)refDistance), 0.0, 1.0);
+    // The fade starts beyond the distance and goes silence at twice that distance.
 
-    // FloatObstructionDampening/TextScrambleObstructionDampening in
-    // game.cfg -- 0 skips the raycast entirely, so a caller passing 0 pays
-    // nothing extra here. Applied *after* the falloff above (including its
-    // plateau), not folded into the ramp -- an obstructed line inside the
-    // plateau still needs to be dampened by the full percentage, not
-    // partially absorbed by the plateau flattening it back out to 1.0.
     obstructionDampening = std::clamp(obstructionDampening, 0, 100);
     if (obstructionDampening > 0 && _gsound_float_is_obstructed(speaker)) {
         gain *= 1.0 - ((double)obstructionDampening / 100.0);
@@ -1495,10 +1294,6 @@ static double _gsound_calc_float_gain(Object* speaker, int distancePerPerception
     return gain;
 }
 
-// Linear [vock-features] FloatVolume curve -- gain = FloatVolume /
-// VOLUME_MAX, same 0-32767 scale as the pre-existing dialog speech_volume
-// setting. Independent of speaker/distance, so it's cheap to recompute per
-// call rather than caching.
 static double _gsound_calc_float_volume_gain()
 {
     int volume = std::clamp(settings.mod_settings.float_volume, VOLUME_MIN, VOLUME_MAX);
@@ -1512,46 +1307,16 @@ static int _gsound_calc_float_volume(Object* speaker)
     return (int)(baseVolume * gain);
 }
 
-// Text clarity is exactly _gsound_calc_float_gain() -- same plateau/ramp
-// shape as volume above -- computed against its own independent range and
-// obstruction value: [vock-features] TextScrambleDistancePerPerception and
-// TextScrambleObstructionDampening in game.cfg, rather than reusing
-// FloatDistancePerPerception/FloatObstructionDampening. gain and clarity
-// are the same [0.0, 1.0] scale by construction, so no separate remap is
-// needed here; only the refDistance/obstructionDampening passed in differ
-// from volume's call.
 double gameSoundCalcFloatClarity(Object* speaker)
 {
     return _gsound_calc_float_gain(speaker, settings.mod_settings.text_scramble_distance_per_perception, settings.mod_settings.text_scramble_obstruction_dampening);
 }
 
-// Re-evaluates and re-applies every active float's volume from its
-// speaker's *current* distance to the player. Called every tick (see
-// _gsound_bkg_proc()) so a float's loudness tracks the player moving
-// closer or farther away while it's still playing, instead of being fixed
-// at whatever distance it happened to start at. Also cuts a float off
-// outright the tick its speaker dies -- a corpse shouldn't keep talking
-// through the rest of its line, and shouldn't keep its floating text on
-// screen either (the text object's own lifetime is unrelated to audio
-// playback, so killing the sound alone doesn't touch it -- confirmed via
-// testing: text stayed up after audio cut off before this was added).
-// critterIsDead() safely returns false for null/non-critter objects, so
-// this doesn't need its own null check.
 static void floatSpeechUpdateVolumes()
 {
     for (int i = 0; i < (int)gFloatSpeechSlots.size(); i++) {
         if (gFloatSpeechSlots[i].sound != nullptr) {
             if (critterIsDead(gFloatSpeechSlots[i].speaker)) {
-                // FISSION-VOCK FIX: soundDelete() synchronously invokes the sound's
-                // callback (floatSpeechCallback) with
-                // SOUND_CALLBACK_EVENT_DONE, which nulls this same slot's
-                // sound/speaker fields immediately -- confirmed via
-                // debugPrint tracing (the float's text wasn't clearing on
-                // death: textObjectsRemoveByOwner() was being called with
-                // gFloatSpeechSlots[i].speaker already nulled out from
-                // under it, i.e. owner=nullptr, so it never matched
-                // anything). Capture speaker locally first so it's still
-                // valid by the time textObjectsRemoveByOwner() runs.
                 Object* speaker = gFloatSpeechSlots[i].speaker;
                 soundDelete(gFloatSpeechSlots[i].sound);
                 textObjectsRemoveByOwner(speaker);
@@ -1566,11 +1331,7 @@ static void floatSpeechUpdateVolumes()
     }
 }
 
-// Loads and immediately plays a float from its own pool slot, independent of
-// gSpeechSound. Mirrors speechLoad()'s ACM/WAV I/O setup (see the FISSION-VOCK FIX
-// comment in speechLoad() above for why the explicit audioOpen override is
-// required) but never touches the dialogue's single speech slot, so a new
-// float doesn't cut off one that's already playing.
+// Floating speech uses a small pool of slots so several characters can speak at once.
 bool speechLoadFloat(const char* fileName, Object* speaker)
 {
     char path[COMPAT_MAX_PATH + 1];
@@ -1585,15 +1346,9 @@ bool speechLoadFloat(const char* fileName, Object* speaker)
         debugPrint("Loading float speech sound file %s%s...", fileName, ".ACM");
     }
 
-    // FISSION-VOCK FIX: if this speaker already has an active slot, replace it
-    // instead of allocating a new one. The pool exists so *different* NPCs
-    // can overlap without cutting each other off, but nothing stopped a
-    // single NPC from ending up in multiple slots talking over itself
-    // (confirmed via testing: clicking one NPC repeatedly played several
-    // of its own lines concurrently). A speaker should still only ever
-    // have one line playing at a time.
     int slotIndex = -1;
     if (speaker != nullptr) {
+        // If this speaker is already talking, reuse that slot instead of taking another one.
         for (int i = 0; i < (int)gFloatSpeechSlots.size(); i++) {
             if (gFloatSpeechSlots[i].sound != nullptr && gFloatSpeechSlots[i].speaker == speaker) {
                 slotIndex = i;
@@ -1615,9 +1370,7 @@ bool speechLoadFloat(const char* fileName, Object* speaker)
         }
 
         if (slotIndex == -1) {
-            // Pool is full. What happens next depends on [vock-features]
-            // EvictionPolicy in game.cfg
-            // (settings.mod_settings.float_eviction_policy):
+            // No free slot remains, so the EvictionPolicy in game.cfg decides whether to replace an older sound.
             int evictIndex = -1;
 
             switch (settings.mod_settings.float_eviction_policy) {
@@ -1751,7 +1504,6 @@ bool speechLoadFloat(const char* fileName, Object* speaker)
     return true;
 }
 
-// 0x451054
 void speechPause()
 {
     if (gSpeechSound != nullptr) {
@@ -1759,7 +1511,6 @@ void speechPause()
     }
 }
 
-// 0x451068
 void speechResume()
 {
     if (gSpeechSound != nullptr) {
@@ -1767,7 +1518,6 @@ void speechResume()
     }
 }
 
-// 0x45108C
 int _gsound_play_sfx_file_volume(const char* a1, int a2)
 {
     Sound* v1;
@@ -1790,7 +1540,7 @@ int _gsound_play_sfx_file_volume(const char* a1, int a2)
     return 0;
 }
 
-// 0x4510DC
+// Finds and loads a short effect. Aliases are tried when the exact file is missing.
 Sound* soundEffectLoad(const char* name, Object* object)
 {
     char path[COMPAT_MAX_PATH + 1];
@@ -1931,6 +1681,7 @@ load:
     // But for WAV, we need to load after setting I/O.
     if (found && sound->isWav) {
         rc = soundLoad(sound, path);
+        // ACM was loaded during the search above. WAV needs this load after its reader is set up.
         if (rc != 0) {
             if (gGameSoundDebugEnabled) {
                 debugPrint("soundEffectLoad: WAV soundLoad failed with rc=%d\n", rc);
@@ -1945,7 +1696,6 @@ load:
     return sound;
 }
 
-// 0x45145C
 Sound* soundEffectLoadWithVolume(const char* name, Object* object, int volume)
 {
     Sound* sound = soundEffectLoad(name, object);
@@ -1957,7 +1707,6 @@ Sound* soundEffectLoadWithVolume(const char* name, Object* object, int volume)
     return sound;
 }
 
-// 0x45148C
 void soundEffectDelete(Sound* sound)
 {
     if (!gGameSoundInitialized) {
@@ -1985,7 +1734,6 @@ void soundEffectDelete(Sound* sound)
     --_gsound_active_effect_counter;
 }
 
-// 0x4514F0
 int _gsnd_anim_sound(Sound* sound, void* a2)
 {
     if (!gGameSoundInitialized) {
@@ -2005,7 +1753,6 @@ int _gsnd_anim_sound(Sound* sound, void* a2)
     return 0;
 }
 
-// 0x451510
 int soundEffectPlay(Sound* sound)
 {
     if (!gGameSoundInitialized) {
@@ -2025,10 +1772,7 @@ int soundEffectPlay(Sound* sound)
     return 0;
 }
 
-// Probably returns volume dependending on the distance between the specified
-// object and dude.
-//
-// 0x451534
+// Effects outside the visible play area are reduced according to distance and the player's Perception.
 int _gsound_compute_relative_volume(Object* obj)
 {
     int type;
@@ -2073,8 +1817,7 @@ int _gsound_compute_relative_volume(Object* obj)
     return v3;
 }
 
-// sfx_build_char_name
-// 0x451604
+// Builds the sound file name from the character art, animation, and action details.
 char* sfxBuildCharName(Object* a1, int anim, int extra)
 {
     char v7[13];
@@ -2112,7 +1855,6 @@ char* sfxBuildCharName(Object* a1, int anim, int extra)
 }
 
 // sfx_build_ambient_name
-// 0x4516F0
 char* gameSoundBuildAmbientSoundEffectName(const char* a1)
 {
     snprintf(_sfx_file_name, sizeof(_sfx_file_name), "A%6s%1d", a1, 1);
@@ -2121,7 +1863,6 @@ char* gameSoundBuildAmbientSoundEffectName(const char* a1)
 }
 
 // sfx_build_interface_name
-// 0x451718
 char* gameSoundBuildInterfaceName(const char* a1)
 {
     snprintf(_sfx_file_name, sizeof(_sfx_file_name), "N%6s%1d", a1, 1);
@@ -2130,7 +1871,7 @@ char* gameSoundBuildInterfaceName(const char* a1)
 }
 
 // sfx_build_weapon_name
-// 0x451760
+// Weapon sound names encode the action, weapon, attack style, and target material for hits.
 char* sfxBuildWeaponName(int effectType, Object* weapon, int hitMode, Object* target)
 {
     int soundVariant;
@@ -2207,7 +1948,6 @@ char* sfxBuildWeaponName(int effectType, Object* weapon, int hitMode, Object* ta
 }
 
 // sfx_build_scenery_name
-// 0x451898
 char* sfxBuildSceneryName(int actionType, int action, const char* name)
 {
     char actionTypeCode = actionType == SOUND_EFFECT_ACTION_TYPE_PASSIVE ? 'P' : 'A';
@@ -2220,7 +1960,6 @@ char* sfxBuildSceneryName(int actionType, int action, const char* name)
 }
 
 // sfx_build_open_name
-// 0x4518D
 char* sfxBuildOpenName(Object* object, int action)
 {
     if (FID_TYPE(object->fid) == OBJ_TYPE_SCENERY) {
@@ -2241,49 +1980,42 @@ char* sfxBuildOpenName(Object* object, int action)
     return _sfx_file_name;
 }
 
-// 0x451970
 void _gsound_red_butt_press(int btn, int keyCode)
 {
     soundPlayFile("ib1p1xx1");
 }
 
-// 0x451978
 void _gsound_red_butt_release(int btn, int keyCode)
 {
     soundPlayFile("ib1lu1x1");
 }
 
-// 0x451980
 void _gsound_toggle_butt_press_(int btn, int keyCode)
 {
     soundPlayFile("toggle");
 }
 
-// 0x451988
 void _gsound_med_butt_press(int btn, int keyCode)
 {
     soundPlayFile("ib2p1xx1");
 }
 
-// 0x451990
 void _gsound_med_butt_release(int btn, int keyCode)
 {
     soundPlayFile("ib2lu1x1");
 }
 
-// 0x451998
 void _gsound_lrg_butt_press(int btn, int keyCode)
 {
     soundPlayFile("ib3p1xx1");
 }
 
-// 0x4519A0
 void _gsound_lrg_butt_release(int btn, int keyCode)
 {
     soundPlayFile("ib3lu1x1");
 }
 
-// 0x4519A8
+// Main function for playing a named sound effect immediately.
 int soundPlayFile(const char* name)
 {
     if (!gGameSoundInitialized) {
@@ -2304,17 +2036,16 @@ int soundPlayFile(const char* name)
     return 0;
 }
 
-// 0x451A00
+// Called regularly by the game ticker to keep audio running and update floating speech volume.
 void _gsound_bkg_proc()
 {
     soundContinueAll();
 
-    // FISSION-VOCK ADD: keep floats' volume tracking the player's live distance from
+    // Keep floats' volume tracking the player's live distance from
     // their speaker instead of freezing it at trigger time.
     floatSpeechUpdateVolumes();
 }
 
-// 0x451A08
 int gameSoundFileOpen(const char* fname, int* sampleRate)
 {
     File* stream = fileOpen(fname, "rb");
@@ -2326,8 +2057,6 @@ int gameSoundFileOpen(const char* fname, int* sampleRate)
 }
 
 // NOTE: Collapsed.
-//
-// 0x451A1C
 long _gsound_write_()
 {
     return -1;
@@ -2350,7 +2079,6 @@ int gameSoundFileWrite(int fileHandle, const void* buf, unsigned int size)
     return _gsound_write_();
 }
 
-// 0x451A24
 int gameSoundFileClose(int fileHandle)
 {
     if (fileHandle == -1) {
@@ -2360,7 +2088,6 @@ int gameSoundFileClose(int fileHandle)
     return fileClose((File*)intToPtr(fileHandle, true));
 }
 
-// 0x451A30
 int gameSoundFileRead(int fileHandle, void* buffer, unsigned int size)
 {
     if (fileHandle == -1) {
@@ -2370,7 +2097,6 @@ int gameSoundFileRead(int fileHandle, void* buffer, unsigned int size)
     return fileRead(buffer, 1, size, (File*)intToPtr(fileHandle));
 }
 
-// 0x451A4C
 long gameSoundFileSeek(int fileHandle, long offset, int origin)
 {
     if (fileHandle == -1) {
@@ -2384,7 +2110,6 @@ long gameSoundFileSeek(int fileHandle, long offset, int origin)
     return fileTell((File*)intToPtr(fileHandle));
 }
 
-// 0x451A70
 long gameSoundFileTell(int handle)
 {
     if (handle == -1) {
@@ -2394,7 +2119,6 @@ long gameSoundFileTell(int handle)
     return fileTell((File*)intToPtr(handle));
 }
 
-// 0x451A7C
 long gameSoundFileGetSize(int handle)
 {
     if (handle == -1) {
@@ -2404,13 +2128,11 @@ long gameSoundFileGetSize(int handle)
     return fileGetSize((File*)intToPtr(handle));
 }
 
-// 0x451A88
 bool gameSoundIsCompressed(char* filePath)
 {
     return true;
 }
 
-// 0x451A90
 void speechCallback(void* userData, int event)
 {
     if (event == SOUND_CALLBACK_EVENT_DONE) {
@@ -2422,7 +2144,6 @@ void speechCallback(void* userData, int event)
     }
 }
 
-// 0x451AB0
 void backgroundSoundCallback(void* userData, int event)
 {
     if (event == SOUND_CALLBACK_EVENT_DONE) {
@@ -2434,7 +2155,6 @@ void backgroundSoundCallback(void* userData, int event)
     }
 }
 
-// 0x451AD0
 void soundEffectCallback(void* userData, int event)
 {
     if (event == SOUND_CALLBACK_EVENT_DONE) {
@@ -2442,9 +2162,9 @@ void soundEffectCallback(void* userData, int event)
     }
 }
 
-// 0x451ADC
 // storageType relates to sound type
 // loopingMode relates to sound flags
+// Creates a sound object with the requested memory or streaming and looping behaviour.
 int _gsound_background_allocate(Sound** soundPtr, GameSoundStorageType storageType, GameSoundLoopingMode loopingMode)
 {
     int soundFlags = SOUND_FLAG_0x02 | SOUND_16BIT;
@@ -2471,7 +2191,7 @@ int _gsound_background_allocate(Sound** soundPtr, GameSoundStorageType storageTy
     return 0;
 }
 
-// 0x451E2C
+// Music lookup checks loose WAV files, loose ACM files, then those formats inside the game archives.
 int gameSoundFindBackgroundSoundPath(char* dest, const char* src)
 {
     char path[COMPAT_MAX_PATH + 1];
@@ -2511,6 +2231,7 @@ int gameSoundFindBackgroundSoundPath(char* dest, const char* src)
 
     // VFS (DAT archives) - .WAV first
     snprintf(path, sizeof(path), "sound/music/%s.WAV", upperSrc);
+    // Archive paths use forward slashes, even when lose-file paths use backslashes.
     if (dbGetFileSize(path, &fileSize) == 0) {
         strncpy(dest, path, COMPAT_MAX_PATH);
         dest[COMPAT_MAX_PATH] = '\0';
@@ -2664,12 +2385,7 @@ int gameSoundFindSpeechSoundPath(char* dest, const char* src)
     return -1;
 }
 
-// FISSION-VOCK ADD: mirrors gameSoundFindSpeechSoundPath() above, but
-// rooted at sound/pipboy/ instead of sound/speech/ -- Pip-Boy narration is
-// a sibling category, not a subfolder of dialogue/float speech (see
-// _aSoundPipboy_0's comment). Kept as its own function rather than
-// parameterizing the root into gameSoundFindSpeechSoundPath() so neither
-// caller pays for a branch it doesn't need.
+// Pip-Boy audio follows the same search order as speech, but uses its own folder.
 static int gameSoundFindPipboySoundPath(char* dest, const char* src)
 {
     char path[COMPAT_MAX_PATH + 1];
@@ -2731,6 +2447,7 @@ static int gameSoundFindPipboySoundPath(char* dest, const char* src)
     return -1;
 }
 
+// Sound effects can use loose or archived WAV files; ACM is handled as a fallback by the caller.
 int gameSoundFindWavEffectPath(char* dest, const char* src)
 {
     char path[COMPAT_MAX_PATH + 1];
@@ -2768,7 +2485,6 @@ int gameSoundFindWavEffectPath(char* dest, const char* src)
     return -1;
 }
 
-// 0x4520EC
 int backgroundSoundPlay()
 {
     int result;
@@ -2796,7 +2512,6 @@ int backgroundSoundPlay()
     return result;
 }
 
-// 0x45219C
 int speechPlay()
 {
     if (gGameSoundDebugEnabled) {
@@ -2816,9 +2531,7 @@ int speechPlay()
     return 0;
 }
 
-// TODO: Refactor to use Settings.
-//
-// 0x452208
+// Reads a music folder from the config and adds a trailing slash if the user left one off.
 int _gsound_get_music_path(char** out_value, const char* key)
 {
     size_t len;
@@ -2833,6 +2546,7 @@ int _gsound_get_music_path(char** out_value, const char* key)
     len = strlen(value);
 
     if (value[len - 1] == '\\' || value[len - 1] == '/') {
+        // Keep a path that already ends in either kind of slash as it is.
         *out_value = internal_strdup(value);
         return 0;
     }
@@ -2875,7 +2589,7 @@ int _gsound_get_music_path(char** out_value, const char* key)
     return 0;
 }
 
-// 0x452378
+// Prepares a short effect and connects it to the cache or directly to ACM file reading.
 Sound* _gsound_get_sound_ready_for_effect()
 {
     int rc;
@@ -2934,8 +2648,6 @@ Sound* _gsound_get_sound_ready_for_effect()
 }
 
 // Check file for existence.
-//
-// 0x4524E0
 bool _gsound_file_exists_f(const char* fname)
 {
     FILE* f = compat_fopen(fname, "rb");
@@ -2949,7 +2661,6 @@ bool _gsound_file_exists_f(const char* fname)
 }
 
 // gsound_setup_paths
-// 0x452518
 int _gsound_setup_paths()
 {
     // TODO: Incomplete.
@@ -2957,13 +2668,12 @@ int _gsound_setup_paths()
     return 0;
 }
 
-// 0x452628
 int _gsound_sfx_q_start()
 {
     return ambientSoundEffectEventProcess(nullptr, nullptr);
 }
 
-// 0x452634
+// Schedules the next ambient map sound and plays the selected one, except during combat.
 int ambientSoundEffectEventProcess(Object* a1, void* data)
 {
     queueClearByEventType(EVENT_TYPE_GSOUND_SFX_EVENT, nullptr);
@@ -2983,6 +2693,7 @@ int ambientSoundEffectEventProcess(Object* a1, void* data)
         return -1;
     }
 
+    // No current map name means there is no place-specific ambient sound to schedule.
     if (gMapHeader.name[0] == '\0') {
         return 0;
     }
