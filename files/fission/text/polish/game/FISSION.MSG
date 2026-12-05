@@ -46,6 +46,7 @@
 {127}{}{OBSZAR GRY}
 {128}{}{} #Leave blank
 {129}{}{} #Leave blank
+{130}{}{G£OŒNOŒÆ PIP-BOYA}
 
 #
 # Extended Label text

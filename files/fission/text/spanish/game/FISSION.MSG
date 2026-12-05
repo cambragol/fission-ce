@@ -46,6 +46,7 @@
 {127}{}{ÁREA ACTIVA}
 {128}{}{} #Leave blank
 {129}{}{} #Leave blank
+{130}{}{VOLUMEN DEL PIP-BOY}
 
 #
 # Extended Label text
