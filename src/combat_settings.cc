@@ -168,10 +168,10 @@ static void getBool(Config* cfg, const char* section, const char* key, bool& val
 
 static int parseDamageFormula(const char* str)
 {
-    if (compat_stricmp(str, "vanilla") == 0)     return DAMAGE_CALCULATION_TYPE_VANILLA;
-    if (compat_stricmp(str, "glovz") == 0)       return DAMAGE_CALCULATION_TYPE_GLOVZ;
+    if (compat_stricmp(str, "vanilla") == 0) return DAMAGE_CALCULATION_TYPE_VANILLA;
+    if (compat_stricmp(str, "glovz") == 0) return DAMAGE_CALCULATION_TYPE_GLOVZ;
     if (compat_stricmp(str, "glovz_tweak") == 0) return DAMAGE_CALCULATION_TYPE_GLOVZ_WITH_DAMAGE_MULTIPLIER_TWEAK;
-    if (compat_stricmp(str, "yaam") == 0)        return DAMAGE_CALCULATION_TYPE_YAAM;
+    if (compat_stricmp(str, "yaam") == 0) return DAMAGE_CALCULATION_TYPE_YAAM;
     debugPrint("combat.txt: unknown damage_mod_formula '%s', falling back to vanilla\n", str);
     return DAMAGE_CALCULATION_TYPE_VANILLA;
 }

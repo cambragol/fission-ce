@@ -58,7 +58,7 @@ struct CombatSettings {
     int burstModCenterDivisor;
     int burstModTargetMultiplier;
     int burstModTargetDivisor;
-    int damageModFormula;        // DAMAGE_CALCULATION_TYPE_*
+    int damageModFormula; // DAMAGE_CALCULATION_TYPE_*
 
     // [criticals]
     int critEffectThreshold[5];
