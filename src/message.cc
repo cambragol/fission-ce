@@ -292,10 +292,13 @@ static int _messageListLoadField(File* file, char* str)
 // message_init
 bool messageListInit(MessageList* messageList)
 {
-    if (messageList != nullptr) {
-        messageList->entries_num = 0;
-        messageList->entries = nullptr;
+    if (messageList == nullptr) {
+        return false;
     }
+
+    messageList->entries_num = 0;
+    messageList->entries = nullptr;
+
     return true;
 }
 

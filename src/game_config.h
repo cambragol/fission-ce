@@ -71,10 +71,12 @@ namespace fallout {
 #define GAME_CONFIG_SOUNDS_KEY "sounds"
 #define GAME_CONFIG_MUSIC_KEY "music"
 #define GAME_CONFIG_SPEECH_KEY "speech"
+#define GAME_CONFIG_PIPBOY_KEY "pipboy"
 #define GAME_CONFIG_MASTER_VOLUME_KEY "master_volume"
 #define GAME_CONFIG_MUSIC_VOLUME_KEY "music_volume"
 #define GAME_CONFIG_SNDFX_VOLUME_KEY "sndfx_volume"
 #define GAME_CONFIG_SPEECH_VOLUME_KEY "speech_volume"
+#define GAME_CONFIG_PIPBOY_VOLUME_KEY "pipboy_volume"
 #define GAME_CONFIG_CACHE_SIZE_KEY "cache_size"
 #define GAME_CONFIG_MUSIC_PATH1_KEY "music_path1"
 #define GAME_CONFIG_MUSIC_PATH2_KEY "music_path2"
@@ -85,6 +87,7 @@ namespace fallout {
 #define GAME_CONFIG_SHOW_LOAD_INFO_KEY "show_load_info"
 #define GAME_CONFIG_OUTPUT_MAP_DATA_INFO_KEY "output_map_data_info"
 #define GAME_CONFIG_WRITE_OFFSETS "write_offsets"
+#define GAME_CONFIG_EXPORT_PNG "export_png"
 #define GAME_CONFIG_EXECUTABLE_KEY "executable"
 #define GAME_CONFIG_OVERRIDE_LIBRARIAN_KEY "override_librarian"
 #define GAME_CONFIG_LIBRARIAN_KEY "librarian"
@@ -173,10 +176,12 @@ namespace fallout {
 #define GAME_CONFIG_DEFAULT_SOUND_SOUNDS true
 #define GAME_CONFIG_DEFAULT_SOUND_MUSIC true
 #define GAME_CONFIG_DEFAULT_SOUND_SPEECH true
+#define GAME_CONFIG_DEFAULT_SOUND_PIPBOY true
 #define GAME_CONFIG_DEFAULT_MASTER_VOLUME 22281
 #define GAME_CONFIG_DEFAULT_MUSIC_VOLUME 22281
 #define GAME_CONFIG_DEFAULT_SNDFX_VOLUME 22281
 #define GAME_CONFIG_DEFAULT_SPEECH_VOLUME 22281
+#define GAME_CONFIG_DEFAULT_PIPBOY_VOLUME 22281
 #define GAME_CONFIG_DEFAULT_SOUND_CACHE_SIZE 448
 #define GAME_CONFIG_DEFAULT_MUSIC_PATH1 "sound\\music\\"
 #define GAME_CONFIG_DEFAULT_MUSIC_PATH2 "sound\\music\\"
@@ -188,6 +193,7 @@ namespace fallout {
 #define GAME_CONFIG_DEFAULT_SHOW_LOAD_INFO false
 #define GAME_CONFIG_DEFAULT_OUTPUT_MAP_DATA_INFO false
 #define GAME_CONFIG_DEFAULT_WRITE_OFFSETS false
+#define GAME_CONFIG_DEFAULT_EXPORT_PNG "0"
 
 // [graphics]
 #define GAME_CONFIG_DEFAULT_GAME_WIDTH 800
