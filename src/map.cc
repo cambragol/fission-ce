@@ -1364,13 +1364,20 @@ static int mapLoad(File* stream)
 
     mapEdgeLoad(gMapHeader.name);
 
+    // Use the map defaults only for entrance values that were not supplied.
+    // Change from default, but fixes odd handling of Broken Hills residential
+    // (Also NCR: Downtown, San Fran Dock, and Destroyed Arroyo Bridge, which
+    // all set their elevation to -1 but declare an entering tile)
     if (gEnteringElevation == -1) {
-        // Keep the rotation that was requested from the world map (if any)
-        int requestedRotation = gEnteringRotation;
-        mapSetEnteringLocation(gMapHeader.enteringElevation, gMapHeader.enteringTile, gMapHeader.enteringRotation);
-        if (requestedRotation != -1) {
-            gEnteringRotation = requestedRotation;
-        }
+        gEnteringElevation = gMapHeader.enteringElevation;
+    }
+
+    if (gEnteringTile == -1) {
+        gEnteringTile = gMapHeader.enteringTile;
+    }
+
+    if (gEnteringRotation == -1) {
+        gEnteringRotation = gMapHeader.enteringRotation;
     }
 
     // Strip extension and get override
