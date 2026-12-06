@@ -52,6 +52,13 @@ struct CombatSettings {
     int rangedMissDeadChance;
     int safetyIntThreshold;
     int safetyRadiusReduction;
+    // Migrated from sfall mod_settings
+    bool burstModEnabled;
+    int burstModCenterMultiplier;
+    int burstModCenterDivisor;
+    int burstModTargetMultiplier;
+    int burstModTargetDivisor;
+    int damageModFormula;        // DAMAGE_CALCULATION_TYPE_*
 
     // [criticals]
     int critEffectThreshold[5];
@@ -98,6 +105,13 @@ struct CombatSettings {
     int chemRandomDrugPicks;
     int chemApCost;
 };
+
+typedef enum DamageCalculationType {
+    DAMAGE_CALCULATION_TYPE_VANILLA = 0,
+    DAMAGE_CALCULATION_TYPE_GLOVZ = 1,
+    DAMAGE_CALCULATION_TYPE_GLOVZ_WITH_DAMAGE_MULTIPLIER_TWEAK = 2,
+    DAMAGE_CALCULATION_TYPE_YAAM = 5,
+} DamageCalculationType;
 
 extern CombatSettings gCombatSettings;
 

@@ -57,13 +57,6 @@ namespace fallout {
 #define CALLED_SHOT_WINDOW_WIDTH (504)
 #define CALLED_SHOT_WINDOW_HEIGHT (309)
 
-typedef enum DamageCalculationType {
-    DAMAGE_CALCULATION_TYPE_VANILLA = 0,
-    DAMAGE_CALCULATION_TYPE_GLOVZ = 1,
-    DAMAGE_CALCULATION_TYPE_GLOVZ_WITH_DAMAGE_MULTIPLIER_TWEAK = 2,
-    DAMAGE_CALCULATION_TYPE_YAAM = 5,
-} DamageCalculationType;
-
 typedef struct CombatAiInfo {
     Object* friendlyDead;
     Object* lastTarget;
@@ -139,7 +132,6 @@ static int calledShotSelectHitLocation(Object* critter, int* hitLocation, int hi
 static void criticalsInit();
 static void criticalsReset();
 static void criticalsExit();
-static void burstModInit();
 static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* leftRoundsPtr, int* rightRoundsPtr);
 static void unarmedInit();
 static void unarmedInitVanilla();
@@ -1983,10 +1975,6 @@ static const char* gCritDataMemberKeys[CRIT_DATA_MEMBER_COUNT] = {
 };
 
 static bool gBurstModEnabled = false;
-static int gBurstModCenterMultiplier = MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_MULTIPLIER;
-static int gBurstModCenterDivisor = MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_DIVISOR;
-static int gBurstModTargetMultiplier = MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_MULTIPLIER;
-static int gBurstModTargetDivisor = MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_DIVISOR;
 static UnarmedHitDescription gUnarmedHitDescriptions[HIT_MODE_COUNT];
 static int gDamageCalculationType;
 
@@ -2033,7 +2021,6 @@ int combatInit()
     // SFALL
     combatSettingsInit();
     criticalsInit();
-    burstModInit();
     unarmedInit();
     damageModInit();
     combat_reset_hit_location_penalty();
@@ -3784,7 +3771,7 @@ static int _compute_spray(Attack* attack, int accuracy, int* roundsHitMainTarget
     int rightRounds;
     if (anim == ANIM_FIRE_BURST) {
         // SFALL: Burst mod.
-        if (gBurstModEnabled) {
+        if (gCombatSettings.burstModEnabled) {
             mainTargetRounds = burstModComputeRounds(ammoQuantity, &centerRounds, &leftRounds, &rightRounds);
         } else {
             centerRounds = ammoQuantity / 3;
@@ -6353,34 +6340,11 @@ void criticalsResetValue(int killType, int hitLocation, int effect, int dataMemb
     }
 }
 
-static void burstModInit()
-{
-    gBurstModEnabled = settings.mod_settings.burst_mod_enabled;
-
-    gBurstModCenterMultiplier = settings.mod_settings.burst_mod_center_multiplier;
-    gBurstModCenterDivisor = settings.mod_settings.burst_mod_center_divisor;
-    if (gBurstModCenterDivisor < 1) {
-        gBurstModCenterDivisor = 1;
-    }
-    if (gBurstModCenterMultiplier > gBurstModCenterDivisor) {
-        gBurstModCenterMultiplier = gBurstModCenterDivisor;
-    }
-
-    gBurstModTargetMultiplier = settings.mod_settings.burst_mod_target_multiplier;
-    gBurstModTargetDivisor = settings.mod_settings.burst_mod_target_divisor;
-    if (gBurstModTargetDivisor < 1) {
-        gBurstModTargetDivisor = 1;
-    }
-    if (gBurstModTargetMultiplier > gBurstModTargetDivisor) {
-        gBurstModTargetMultiplier = gBurstModTargetDivisor;
-    }
-}
-
 static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* leftRoundsPtr, int* rightRoundsPtr)
 {
-    int totalRoundsMultiplied = totalRounds * gBurstModCenterMultiplier;
-    int centerRounds = totalRoundsMultiplied / gBurstModCenterDivisor;
-    if ((totalRoundsMultiplied % gBurstModCenterDivisor) != 0) {
+    int totalRoundsMultiplied = totalRounds * gCombatSettings.burstModCenterMultiplier;
+    int centerRounds = totalRoundsMultiplied / gCombatSettings.burstModCenterDivisor;
+    if ((totalRoundsMultiplied % gCombatSettings.burstModCenterDivisor) != 0) {
         centerRounds++;
     }
 
@@ -6393,9 +6357,9 @@ static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* lef
     *leftRoundsPtr = leftRounds;
     *rightRoundsPtr = totalRounds - centerRounds - leftRounds;
 
-    int centerRoundsMultiplied = centerRounds * gBurstModTargetMultiplier;
-    int mainTargetRounds = centerRoundsMultiplied / gBurstModTargetDivisor;
-    if ((centerRoundsMultiplied % gBurstModTargetDivisor) != 0) {
+    int centerRoundsMultiplied = centerRounds * gCombatSettings.burstModTargetMultiplier;
+    int mainTargetRounds = centerRoundsMultiplied / gCombatSettings.burstModTargetDivisor;
+    if ((centerRoundsMultiplied % gCombatSettings.burstModTargetDivisor) != 0) {
         mainTargetRounds++;
     }
 
@@ -6702,7 +6666,7 @@ static int unarmedGetHitModeInRange(int firstHitMode, int lastHitMode, bool isSe
 
 static void damageModInit()
 {
-    gDamageCalculationType = settings.mod_settings.damage_mod_formula;
+    gDamageCalculationType = gCombatSettings.damageModFormula;
 }
 
 bool damageModGetBonusHthDamageFix()

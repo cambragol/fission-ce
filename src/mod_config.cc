@@ -200,7 +200,6 @@ static ModDefaults modDefaultsGet()
 
     d.city_reputation_list = MOD_CONFIG_DEFAULT_CITY_REPUTATION_LIST;
     d.unarmed_file = MOD_CONFIG_DEFAULT_UNARMED_FILE;
-    d.damage_mod_formula = MOD_CONFIG_DEFAULT_DAMAGE_MOD_FORMULA;
     d.bonus_hth_damage_fix = MOD_CONFIG_DEFAULT_BONUS_HTH_DAMAGE_FIX;
     d.use_lockpick_frm = MOD_CONFIG_DEFAULT_USE_LOCKPICK_FRM;
     d.use_steal_frm = MOD_CONFIG_DEFAULT_USE_STEAL_FRM;
@@ -220,12 +219,6 @@ static ModDefaults modDefaultsGet()
     d.elevators_file = MOD_CONFIG_DEFAULT_ELEVATORS_FILE;
     d.console_output_file = MOD_CONFIG_DEFAULT_CONSOLE_OUTPUT_FILE;
     d.use_walk_distance = MOD_CONFIG_DEFAULT_USE_WALK_DISTANCE;
-
-    d.burst_mod_enabled = MOD_CONFIG_DEFAULT_BURST_MOD_ENABLED;
-    d.burst_mod_center_multiplier = MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_MULTIPLIER;
-    d.burst_mod_center_divisor = MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_DIVISOR;
-    d.burst_mod_target_multiplier = MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_MULTIPLIER;
-    d.burst_mod_target_divisor = MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_DIVISOR;
 
     d.iface_bar_mode = MOD_CONFIG_DEFAULT_IFACE_BAR_MODE;
     d.iface_bar_width = MOD_CONFIG_DEFAULT_IFACE_BAR_WIDTH;
@@ -813,7 +806,6 @@ bool modConfigInit(int argc, char** argv)
     configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_PLASTIC_EXPLOSIVE_MAX_DAMAGE_KEY, defaults.plastic_explosive_max_damage);
     configSetString(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_CITY_REPUTATION_LIST_KEY, defaults.city_reputation_list);
     configSetString(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_UNARMED_FILE_KEY, defaults.unarmed_file);
-    configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_DAMAGE_MOD_FORMULA_KEY, defaults.damage_mod_formula);
     configSetBool(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BONUS_HTH_DAMAGE_FIX_KEY, defaults.bonus_hth_damage_fix);
     configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_USE_LOCKPICK_FRM_KEY, defaults.use_lockpick_frm);
     configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_USE_STEAL_FRM_KEY, defaults.use_steal_frm);
@@ -859,13 +851,6 @@ bool modConfigInit(int argc, char** argv)
     configSetString(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BOOKS_FILE_KEY, defaults.books_file);
     configSetString(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_ELEVATORS_FILE_KEY, defaults.elevators_file);
     configSetString(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_CONSOLE_OUTPUT_FILE_KEY, defaults.console_output_file);
-
-    // Burst
-    configSetBool(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_ENABLED_KEY, defaults.burst_mod_enabled);
-    configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_CENTER_MULTIPLIER_KEY, defaults.burst_mod_center_multiplier);
-    configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_CENTER_DIVISOR_KEY, defaults.burst_mod_center_divisor);
-    configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_TARGET_MULTIPLIER_KEY, defaults.burst_mod_target_multiplier);
-    configSetInt(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_TARGET_DIVISOR_KEY, defaults.burst_mod_target_divisor);
 
     // Interface bar
     configSetBool(&gModConfig, MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_IFACE_BAR_MODE, defaults.iface_bar_mode);

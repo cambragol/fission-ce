@@ -98,6 +98,18 @@ ranged_miss_dead_chance=5            ; [0..100]
 safety_int_threshold=5               ; [0..10]
 safety_radius_reduction=1            ; [0..10]
 
+; ---- Burst-fire modifier (migrated from sfall mod_settings) ----
+; When enabled, replaces the vanilla burst-fire round distribution.
+burst_mod_enabled=0                  ; [0..1]
+burst_mod_center_multiplier=1        ; [1..100]
+burst_mod_center_divisor=3           ; [1..100]
+burst_mod_target_multiplier=1        ; [1..100]
+burst_mod_target_divisor=2           ; [1..100]
+
+; ---- Damage formula ----
+; One of: vanilla, glovz, glovz_tweak, yaam
+damage_mod_formula=vanilla
+
 [criticals]
 ; Cumulative thresholds for critical-hit effects. Must be strictly increasing.
 effect_threshold_1=20                ; [0..100]

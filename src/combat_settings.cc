@@ -8,6 +8,7 @@
 #include "debug.h"
 #include "game.h"
 #include "game_version.h"
+#include "platform_compat.h"
 
 namespace fallout {
 
@@ -79,6 +80,14 @@ static void setDefaultCombatSettings(CombatSettings& s)
     s.safetyIntThreshold = 5;
     s.safetyRadiusReduction = 1;
 
+    // Migrated sfall combat tuning
+    s.burstModEnabled = false;
+    s.burstModCenterMultiplier = 1;
+    s.burstModCenterDivisor = 3;
+    s.burstModTargetMultiplier = 1;
+    s.burstModTargetDivisor = 2;
+    s.damageModFormula = DAMAGE_CALCULATION_TYPE_VANILLA;
+
     // [criticals]
     s.critEffectThreshold[0] = 20;
     s.critEffectThreshold[1] = 45;
@@ -147,6 +156,24 @@ static void setDefaultCombatSettings(CombatSettings& s)
     s.chemAlwaysChance = 100;
     s.chemRandomDrugPicks = 3;
     s.chemApCost = 2;
+}
+
+static void getBool(Config* cfg, const char* section, const char* key, bool& value)
+{
+    bool parsed;
+    if (configGetBool(cfg, section, key, &parsed)) {
+        value = parsed;
+    }
+}
+
+static int parseDamageFormula(const char* str)
+{
+    if (compat_stricmp(str, "vanilla") == 0)     return DAMAGE_CALCULATION_TYPE_VANILLA;
+    if (compat_stricmp(str, "glovz") == 0)       return DAMAGE_CALCULATION_TYPE_GLOVZ;
+    if (compat_stricmp(str, "glovz_tweak") == 0) return DAMAGE_CALCULATION_TYPE_GLOVZ_WITH_DAMAGE_MULTIPLIER_TWEAK;
+    if (compat_stricmp(str, "yaam") == 0)        return DAMAGE_CALCULATION_TYPE_YAAM;
+    debugPrint("combat.txt: unknown damage_mod_formula '%s', falling back to vanilla\n", str);
+    return DAMAGE_CALCULATION_TYPE_VANILLA;
 }
 
 // Reads an int. If missing, leaves `value` unchanged. If out of range, clamps
@@ -268,6 +295,26 @@ void combatSettingsInit()
 
     getIntClamped(&config, "combat", "safety_int_threshold", 0, 10, gCombatSettings.safetyIntThreshold);
     getIntClamped(&config, "combat", "safety_radius_reduction", 0, 10, gCombatSettings.safetyRadiusReduction);
+
+    getBool(&config, "combat", "burst_mod_enabled", gCombatSettings.burstModEnabled);
+    getIntClamped(&config, "combat", "burst_mod_center_multiplier", 1, 100, gCombatSettings.burstModCenterMultiplier);
+    getIntClamped(&config, "combat", "burst_mod_center_divisor", 1, 100, gCombatSettings.burstModCenterDivisor);
+    getIntClamped(&config, "combat", "burst_mod_target_multiplier", 1, 100, gCombatSettings.burstModTargetMultiplier);
+    getIntClamped(&config, "combat", "burst_mod_target_divisor", 1, 100, gCombatSettings.burstModTargetDivisor);
+
+    // Enforce the same relationship the old burstModInit applied:
+    // multiplier must not exceed its divisor, otherwise rounds over-allocate.
+    if (gCombatSettings.burstModCenterMultiplier > gCombatSettings.burstModCenterDivisor) {
+        gCombatSettings.burstModCenterMultiplier = gCombatSettings.burstModCenterDivisor;
+    }
+    if (gCombatSettings.burstModTargetMultiplier > gCombatSettings.burstModTargetDivisor) {
+        gCombatSettings.burstModTargetMultiplier = gCombatSettings.burstModTargetDivisor;
+    }
+
+    char* formulaStr;
+    if (configGetString(&config, "combat", "damage_mod_formula", &formulaStr)) {
+        gCombatSettings.damageModFormula = parseDamageFormula(formulaStr);
+    }
 
     // ---- [criticals] ----
     getIntClamped(&config, "criticals", "effect_threshold_1", 0, 100, gCombatSettings.critEffectThreshold[0]);
