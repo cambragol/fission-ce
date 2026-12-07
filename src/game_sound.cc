@@ -44,10 +44,10 @@ typedef enum SoundEffectActionType {
     SOUND_EFFECT_ACTION_TYPE_PASSIVE,
 } SoundEffectActionType;
 
-static char _aSoundSfx[]       = "sound\\sfx\\";
-static char _aSoundMusic_0[]   = "sound\\music\\";
-static char _aSoundSpeech_0[]  = "sound\\speech\\";
-static char _aSoundPipboy_0[]  = "sound\\pipboy\\";
+static char _aSoundSfx[] = "sound\\sfx\\";
+static char _aSoundMusic_0[] = "sound\\music\\";
+static char _aSoundSpeech_0[] = "sound\\speech\\";
+static char _aSoundPipboy_0[] = "sound\\pipboy\\";
 static bool gGameSoundInitialized = false;
 static bool gGameSoundDebugEnabled = false;
 static bool gMusicEnabled = false;
