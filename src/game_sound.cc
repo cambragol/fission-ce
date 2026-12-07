@@ -312,6 +312,21 @@ int gameSoundInit()
         debugPrint("on.\n");
     }
 
+    // PIP-BOY SPEECH
+    if (gGameSoundDebugEnabled) {
+        debugPrint("Pip-Boy speech is ");
+    }
+
+    if (!settings.sound.pipboy) {
+        if (gGameSoundDebugEnabled) {
+            debugPrint(" not ");
+        }
+    }
+
+    if (gGameSoundDebugEnabled) {
+        debugPrint("on.\n");
+    }
+
     gMasterVolume = settings.sound.master_volume;
     gameSoundSetMasterVolume(gMasterVolume);
 
