@@ -35,6 +35,7 @@
 #include "wav_io.h"
 #include "window_manager.h"
 #include "worldmap.h"
+#include "xfile.h"
 
 namespace fallout {
 
@@ -43,10 +44,10 @@ typedef enum SoundEffectActionType {
     SOUND_EFFECT_ACTION_TYPE_PASSIVE,
 } SoundEffectActionType;
 
-static char _aSoundSfx[] = "sound\\sfx\\";
-static char _aSoundMusic_0[] = "sound\\music\\";
-static char _aSoundSpeech_0[] = "sound\\speech\\";
-static char _aSoundPipboy_0[] = "sound\\pipboy\\";
+static char _aSoundSfx[]       = "sound\\sfx\\";
+static char _aSoundMusic_0[]   = "sound\\music\\";
+static char _aSoundSpeech_0[]  = "sound\\speech\\";
+static char _aSoundPipboy_0[]  = "sound\\pipboy\\";
 static bool gGameSoundInitialized = false;
 static bool gGameSoundDebugEnabled = false;
 static bool gMusicEnabled = false;
@@ -152,13 +153,14 @@ static void soundEffectCallback(void* userData, int event);
 static int _gsound_background_allocate(Sound** outSound, GameSoundStorageType storageType, GameSoundLoopingMode loopingMode);
 static int gameSoundFindBackgroundSoundPath(char* dest, const char* src);
 static int gameSoundFindPipboySoundPath(char* dest, const char* src);
-static int gameSoundFindWavEffectPath(char* dest, const char* src);
+static int gameSoundFindEffectPath(char* dest, const char* src);
 static int backgroundSoundPlay();
 static int speechPlay();
 static int pipboySpeechPlay();
 static int _gsound_get_music_path(char** out_value, const char* key);
 static Sound* _gsound_get_sound_ready_for_effect();
-static bool _gsound_file_exists_f(const char* fname);
+static int gameSoundFindEffectAcmPath(char* dest, const char* src);
+static bool gameSoundIsDefaultMusicPath(const char* path);
 static int _gsound_setup_paths();
 
 bool isWavFile(const char* path)
@@ -292,7 +294,7 @@ int gameSoundInit()
         debugPrint("on.\n");
     }
 
-    // SPEEECH
+    // SPEECH
     if (gGameSoundDebugEnabled) {
         debugPrint("Speech is ");
     }
@@ -1571,36 +1573,37 @@ Sound* soundEffectLoad(const char* name, Object* object)
 
     ++_gsound_active_effect_counter;
 
-    // Try WAV (using the WAV-only finder)
-    if (gameSoundFindWavEffectPath(path, name) == 0) {
-        found = true;
-        if (gGameSoundDebugEnabled) {
-            debugPrint("soundEffectLoad: Found WAV file: %s\n", path);
-        }
-        rc = soundSetFileIO(sound, wavOpen, wavClose, wavRead, nullptr,
-            wavSeek, wavTell, wavGetSize);
-        if (rc != 0) {
+    // Find the best file in source order. A higher-priority source's ACM
+    // takes precedence over a lower-priority source's WAV.
+    if (gameSoundFindEffectPath(path, name) == 0) {
+        if (isWavFile(path)) {
+            found = true;
             if (gGameSoundDebugEnabled) {
-                debugPrint("soundEffectLoad: Failed to set WAV I/O (rc=%d)\n", rc);
+                debugPrint("soundEffectLoad: Found WAV file: %s\n", path);
             }
-            --_gsound_active_effect_counter;
-            soundDelete(sound);
-            return nullptr;
+            rc = soundSetFileIO(sound, wavOpen, wavClose, wavRead, nullptr,
+                wavSeek, wavTell, wavGetSize);
+            if (rc != 0) {
+                if (gGameSoundDebugEnabled) {
+                    debugPrint("soundEffectLoad: Failed to set WAV I/O (rc=%d)\n", rc);
+                }
+                --_gsound_active_effect_counter;
+                soundDelete(sound);
+                return nullptr;
+            }
+            sound->isWav = true;
+            goto load;
         }
-        sound->isWav = true;
-        goto load;
-    }
 
-    // Try primary ACM path
-    snprintf(path, sizeof(path), "%s%s%s", _sound_sfx_path, name, ".ACM");
-    if (gGameSoundDebugEnabled) {
-        debugPrint("soundEffectLoad: Trying ACM path: %s\n", path);
-    }
-    rc = soundLoad(sound, path);
-    if (rc == 0) {
-        found = true;
-        sound->isWav = false;
-        goto load;
+        if (gGameSoundDebugEnabled) {
+            debugPrint("soundEffectLoad: Trying ACM path: %s\n", path);
+        }
+        rc = soundLoad(sound, path);
+        if (rc == 0) {
+            found = true;
+            sound->isWav = false;
+            goto load;
+        }
     }
 
     // Alias handling (original logic)
@@ -1618,12 +1621,17 @@ Sound* soundEffectLoad(const char* name, Object* object)
             }
 
             // Try H%cXXXX%s.ACM
+            char aliasName[COMPAT_MAX_PATH + 1];
             char aliasPath[COMPAT_MAX_PATH + 1];
-            snprintf(aliasPath, sizeof(aliasPath), "%sH%cXXXX%s%s", _sound_sfx_path, v9, name + 6, ".ACM");
-            if (gGameSoundDebugEnabled) {
-                debugPrint("soundEffectLoad: Trying alias: %s\n", aliasPath + strlen(_sound_sfx_path));
+            snprintf(aliasName, sizeof(aliasName), "H%cXXXX%s", v9, name + 6);
+            if (gameSoundFindEffectAcmPath(aliasPath, aliasName) == 0) {
+                if (gGameSoundDebugEnabled) {
+                    debugPrint("soundEffectLoad: Trying alias: %s\n", aliasPath);
+                }
+                rc = soundLoad(sound, aliasPath);
+            } else {
+                rc = -1;
             }
-            rc = soundLoad(sound, aliasPath);
             if (rc == 0) {
                 strcpy(path, aliasPath);
                 found = true;
@@ -1633,11 +1641,15 @@ Sound* soundEffectLoad(const char* name, Object* object)
 
             // If female and failed, try male alias
             if (v9 == 'F') {
-                snprintf(aliasPath, sizeof(aliasPath), "%sHMXXXX%s%s", _sound_sfx_path, name + 6, ".ACM");
-                if (gGameSoundDebugEnabled) {
-                    debugPrint("soundEffectLoad: Trying male alias: %s\n", aliasPath + strlen(_sound_sfx_path));
+                snprintf(aliasName, sizeof(aliasName), "HMXXXX%s", name + 6);
+                if (gameSoundFindEffectAcmPath(aliasPath, aliasName) == 0) {
+                    if (gGameSoundDebugEnabled) {
+                        debugPrint("soundEffectLoad: Trying male alias: %s\n", aliasPath);
+                    }
+                    rc = soundLoad(sound, aliasPath);
+                } else {
+                    rc = -1;
                 }
-                rc = soundLoad(sound, aliasPath);
                 if (rc == 0) {
                     strcpy(path, aliasPath);
                     found = true;
@@ -1650,12 +1662,17 @@ Sound* soundEffectLoad(const char* name, Object* object)
 
     // MAMTNT alias
     if (strncmp(name, "MALIEU", 6) == 0 || strncmp(name, "MAMTN2", 6) == 0) {
+        char aliasName[COMPAT_MAX_PATH + 1];
         char aliasPath[COMPAT_MAX_PATH + 1];
-        snprintf(aliasPath, sizeof(aliasPath), "%sMAMTNT%s%s", _sound_sfx_path, name + 6, ".ACM");
-        if (gGameSoundDebugEnabled) {
-            debugPrint("soundEffectLoad: Trying MAMTNT alias: %s\n", aliasPath + strlen(_sound_sfx_path));
+        snprintf(aliasName, sizeof(aliasName), "MAMTNT%s", name + 6);
+        if (gameSoundFindEffectAcmPath(aliasPath, aliasName) == 0) {
+            if (gGameSoundDebugEnabled) {
+                debugPrint("soundEffectLoad: Trying MAMTNT alias: %s\n", aliasPath);
+            }
+            rc = soundLoad(sound, aliasPath);
+        } else {
+            rc = -1;
         }
-        rc = soundLoad(sound, aliasPath);
         if (rc == 0) {
             strcpy(path, aliasPath);
             found = true;
@@ -2190,58 +2207,27 @@ int _gsound_background_allocate(Sound** soundPtr, GameSoundStorageType storageTy
     return 0;
 }
 
-// Music lookup checks loose WAV files, loose ACM files, then those formats inside the game archives.
+// Music, speech, Pip-Boy audio, and effects all use the same lookup source order.
 int gameSoundFindBackgroundSoundPath(char* dest, const char* src)
 {
-    char path[COMPAT_MAX_PATH + 1];
+    static const char* extensions[] = { ".WAV", ".ACM" };
     char upperSrc[COMPAT_MAX_PATH + 1];
-    int fileSize;
 
-    strcpy(upperSrc, src);
+    snprintf(upperSrc, sizeof(upperSrc), "%s", src);
     compat_strupr(upperSrc);
 
-    // Try loose files - .WAV first
-    snprintf(path, sizeof(path), "%s%s%s", _sound_music_path1, src, ".WAV");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
+    // Configured music folders.
+    if (_sound_music_path1 != nullptr && !gameSoundIsDefaultMusicPath(_sound_music_path1)
+        && xfileFindSoundFileInPath(dest, COMPAT_MAX_PATH + 1, _sound_music_path1, src, upperSrc, extensions, 2)) {
         return 0;
     }
-    snprintf(path, sizeof(path), "%s%s%s", _sound_music_path2, src, ".WAV");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
+    if (_sound_music_path2 != nullptr && !gameSoundIsDefaultMusicPath(_sound_music_path2)
+        && (_sound_music_path1 == nullptr || compat_stricmp(_sound_music_path1, _sound_music_path2) != 0)
+        && xfileFindSoundFileInPath(dest, COMPAT_MAX_PATH + 1, _sound_music_path2, src, upperSrc, extensions, 2)) {
         return 0;
     }
 
-    // Then .ACM loose files
-    snprintf(path, sizeof(path), "%s%s%s", _sound_music_path1, src, ".ACM");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-    snprintf(path, sizeof(path), "%s%s%s", _sound_music_path2, src, ".ACM");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS (DAT archives) - .WAV first
-    snprintf(path, sizeof(path), "sound/music/%s.WAV", upperSrc);
-    // Archive paths use forward slashes, even when lose-file paths use backslashes.
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS .ACM fallback
-    snprintf(path, sizeof(path), "sound/music/%s.ACM", upperSrc);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
+    if (xfileFindSoundFile(dest, COMPAT_MAX_PATH + 1, _aSoundMusic_0, src, upperSrc, extensions, 2)) {
         return 0;
     }
 
@@ -2249,61 +2235,15 @@ int gameSoundFindBackgroundSoundPath(char* dest, const char* src)
     return -1;
 }
 
-// Speech lookup checks archived files first, then the configured loose-file folder(data).
 int gameSoundFindSpeechSoundPath(char* dest, const char* src)
 {
-    char path[COMPAT_MAX_PATH + 1];
+    static const char* extensions[] = { ".WAV", ".ACM" };
     char upperSrc[COMPAT_MAX_PATH + 1];
-    int fileSize;
 
-    strcpy(upperSrc, src);
+    snprintf(upperSrc, sizeof(upperSrc), "%s", src);
     compat_strupr(upperSrc);
 
-    // VFS - .WAV (uppercase)
-    snprintf(path, sizeof(path), "sound/speech/%s.WAV", upperSrc);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS - .WAV (lowercase)
-    snprintf(path, sizeof(path), "sound/speech/%s.WAV", src);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // Loose: .WAV using config path
-    snprintf(path, sizeof(path), "%s%s%s", _sound_speech_path, src, ".WAV");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS - .ACM (uppercase)
-    snprintf(path, sizeof(path), "sound/speech/%s.ACM", upperSrc);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS - .ACM (lowercase)
-    snprintf(path, sizeof(path), "sound/speech/%s.ACM", src);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // Loose - .ACM using config path (original fallback)
-    snprintf(path, sizeof(path), "%s%s%s", _sound_speech_path, src, ".ACM");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
+    if (xfileFindSoundFile(dest, COMPAT_MAX_PATH + 1, _aSoundSpeech_0, upperSrc, src, extensions, 2)) {
         return 0;
     }
 
@@ -2311,61 +2251,15 @@ int gameSoundFindSpeechSoundPath(char* dest, const char* src)
     return -1;
 }
 
-// Pip-Boy audio follows the same search order as speech, but uses its own folder.
 static int gameSoundFindPipboySoundPath(char* dest, const char* src)
 {
-    char path[COMPAT_MAX_PATH + 1];
+    static const char* extensions[] = { ".WAV", ".ACM" };
     char upperSrc[COMPAT_MAX_PATH + 1];
-    int fileSize;
 
-    strcpy(upperSrc, src);
+    snprintf(upperSrc, sizeof(upperSrc), "%s", src);
     compat_strupr(upperSrc);
 
-    // VFS - .WAV (uppercase)
-    snprintf(path, sizeof(path), "sound/pipboy/%s.WAV", upperSrc);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS - .WAV (lowercase)
-    snprintf(path, sizeof(path), "sound/pipboy/%s.WAV", src);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // Loose: .WAV using config path
-    snprintf(path, sizeof(path), "%s%s%s", _sound_pipboy_path, src, ".WAV");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS - .ACM (uppercase)
-    snprintf(path, sizeof(path), "sound/pipboy/%s.ACM", upperSrc);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // VFS - .ACM (lowercase)
-    snprintf(path, sizeof(path), "sound/pipboy/%s.ACM", src);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // Loose - .ACM using config path (original fallback)
-    snprintf(path, sizeof(path), "%s%s%s", _sound_pipboy_path, src, ".ACM");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
+    if (xfileFindSoundFile(dest, COMPAT_MAX_PATH + 1, _aSoundPipboy_0, upperSrc, src, extensions, 2)) {
         return 0;
     }
 
@@ -2373,42 +2267,57 @@ static int gameSoundFindPipboySoundPath(char* dest, const char* src)
     return -1;
 }
 
-// Sound effects can use loose or archived WAV files; ACM is handled as a fallback by the caller.
-int gameSoundFindWavEffectPath(char* dest, const char* src)
+// WAV is preferred, then ACM but only within the current source/location.
+static int gameSoundFindEffectPath(char* dest, const char* src)
 {
-    char path[COMPAT_MAX_PATH + 1];
+    static const char* extensions[] = { ".WAV", ".ACM" };
     char upperSrc[COMPAT_MAX_PATH + 1];
-    int fileSize;
 
-    strcpy(upperSrc, src);
+    snprintf(upperSrc, sizeof(upperSrc), "%s", src);
     compat_strupr(upperSrc);
 
-    // VFS - try uppercase first (DAT standard)
-    snprintf(path, sizeof(path), "sound/sfx/%s.WAV", upperSrc);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
+    if (xfileFindSoundFile(dest, COMPAT_MAX_PATH + 1, _aSoundSfx, src, upperSrc, extensions, 2)) {
         return 0;
     }
 
-    // VFS - try lowercase (for mods/loose files in VFS)
-    snprintf(path, sizeof(path), "sound/sfx/%s.WAV", src);
-    if (dbGetFileSize(path, &fileSize) == 0) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    // Loose files - try the sfx path
-    snprintf(path, sizeof(path), "%s%s%s", _sound_sfx_path, src, ".WAV");
-    if (_gsound_file_exists_f(path)) {
-        strncpy(dest, path, COMPAT_MAX_PATH);
-        dest[COMPAT_MAX_PATH] = '\0';
-        return 0;
-    }
-
-    if (gGameSoundDebugEnabled) debugPrint("-- WAV not found ");
+    if (gGameSoundDebugEnabled) debugPrint("-- sound effect not found ");
     return -1;
+}
+
+// ACM lookup for legacy alias handling
+static int gameSoundFindEffectAcmPath(char* dest, const char* src)
+{
+    static const char* extensions[] = { ".ACM" };
+    char upperSrc[COMPAT_MAX_PATH + 1];
+
+    snprintf(upperSrc, sizeof(upperSrc), "%s", src);
+    compat_strupr(upperSrc);
+
+    return xfileFindSoundFile(dest, COMPAT_MAX_PATH + 1, _aSoundSfx, src, upperSrc, extensions, 1) ? 0 : -1;
+}
+
+static bool gameSoundIsDefaultMusicPath(const char* path)
+{
+    char normalizedPath[COMPAT_MAX_PATH];
+    char normalizedDefault[COMPAT_MAX_PATH];
+
+    snprintf(normalizedPath, sizeof(normalizedPath), "%s", path);
+    snprintf(normalizedDefault, sizeof(normalizedDefault), "%s", _aSoundMusic_0);
+
+    for (char* p = normalizedPath; *p != '\0'; p++) {
+        if (*p == '/') *p = '\\';
+    }
+    for (char* p = normalizedDefault; *p != '\0'; p++) {
+        if (*p == '/') *p = '\\';
+    }
+    while (strlen(normalizedPath) > 0 && normalizedPath[strlen(normalizedPath) - 1] == '\\') {
+        normalizedPath[strlen(normalizedPath) - 1] = '\0';
+    }
+    while (strlen(normalizedDefault) > 0 && normalizedDefault[strlen(normalizedDefault) - 1] == '\\') {
+        normalizedDefault[strlen(normalizedDefault) - 1] = '\0';
+    }
+
+    return compat_stricmp(normalizedPath, normalizedDefault) == 0;
 }
 
 int backgroundSoundPlay()
@@ -2571,19 +2480,6 @@ Sound* _gsound_get_sound_ready_for_effect()
     soundSetVolume(sound, gSoundEffectsVolume);
 
     return sound;
-}
-
-// Check file for existence.
-bool _gsound_file_exists_f(const char* fname)
-{
-    FILE* f = compat_fopen(fname, "rb");
-    if (f == nullptr) {
-        return false;
-    }
-
-    fclose(f);
-
-    return true;
 }
 
 // gsound_setup_paths
