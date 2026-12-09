@@ -50,6 +50,8 @@ typedef struct XList {
 
 int xfileClose(XFile* stream);
 XFile* xfileOpen(const char* filename, const char* mode);
+bool xfileFindSoundFile(char* dest, size_t destSize, const char* categoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount);
+bool xfileFindSoundFileInPath(char* dest, size_t destSize, const char* directoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount);
 int xfilePrintFormatted(XFile* xfile, const char* format, ...);
 int xfilePrintFormattedArgs(XFile* stream, const char* format, va_list args);
 int xfileReadChar(XFile* stream);

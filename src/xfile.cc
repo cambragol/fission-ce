@@ -1,6 +1,7 @@
 #include "xfile.h"
 
 #include <assert.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,9 @@ static int xbaseMakeDirectory(const char* path);
 static void xbaseCloseAll();
 static void xbaseExitHandler(void);
 static bool xlistEnumerateHandler(XListEnumerationContext* context);
+
+static bool xfileFindSoundFileInDirectory(const char* basePath, const char* categoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount, char* dest, size_t destSize);
+static bool xfileFindSoundFileInDBase(DBase* dbase, const char* categoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount, char* dest, size_t destSize);
 
 // 0x6B24D0
 static XBase* gXbaseHead;
@@ -156,6 +160,295 @@ XFile* xfileOpen(const char* filePath, const char* mode)
     }
 
     return stream;
+}
+
+// Finds a sound file in mounted sources - the root folder is checked before its immediate subfolders.
+bool xfileFindSoundFile(char* dest, size_t destSize, const char* categoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount)
+{
+    assert(dest);
+    assert(destSize > 0);
+    assert(categoryPath);
+    assert(fileName);
+    assert(extensions);
+    assert(extensionsCount > 0);
+
+    dest[0] = '\0';
+
+    for (XBase* xbase = gXbaseHead; xbase != nullptr; xbase = xbase->next) {
+        bool found;
+        if (xbase->isDbase) {
+            found = xfileFindSoundFileInDBase(xbase->dbase, categoryPath, fileName, alternateFileName, extensions, extensionsCount, dest, destSize);
+        } else {
+            found = xfileFindSoundFileInDirectory(xbase->path, categoryPath, fileName, alternateFileName, extensions, extensionsCount, dest, destSize);
+        }
+
+        if (found) {
+            return true;
+        }
+    }
+
+    // xfileOpen checks the current working directory after mounted sorces.
+    return xfileFindSoundFileInDirectory(".", categoryPath, fileName, alternateFileName, extensions, extensionsCount, dest, destSize);
+}
+
+// Searches the fission.cfg declared sound folder and its immediate subfolders.
+bool xfileFindSoundFileInPath(char* dest, size_t destSize, const char* directoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount)
+{
+    assert(directoryPath);
+    return xfileFindSoundFileInDirectory(directoryPath, "", fileName, alternateFileName, extensions, extensionsCount, dest, destSize);
+}
+
+static bool xfileFindSoundFileInDirectory(const char* basePath, const char* categoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount, char* dest, size_t destSize)
+{
+    char category[COMPAT_MAX_PATH];
+    char pattern[COMPAT_MAX_PATH];
+    DirectoryFileFindData findData;
+
+    if (snprintf(category, sizeof(category), "%s", categoryPath) >= (int)sizeof(category)) {
+        return false;
+    }
+
+    for (char* p = category; *p != '\0'; p++) {
+        if (*p == '/') {
+            *p = '\\';
+        }
+    }
+    size_t categoryLength = strlen(category);
+    while (categoryLength > 0 && category[categoryLength - 1] == '\\') {
+        category[--categoryLength] = '\0';
+    }
+
+    // Check files directly inside the category folder first.
+    for (int extIndex = 0; extIndex < extensionsCount; extIndex++) {
+        for (int nameIndex = 0; nameIndex < (alternateFileName != nullptr && compat_stricmp(fileName, alternateFileName) != 0 ? 2 : 1); nameIndex++) {
+            const char* name = nameIndex == 0 ? fileName : alternateFileName;
+            char candidate[COMPAT_MAX_FNAME + COMPAT_MAX_EXT + 2];
+            char path[COMPAT_MAX_PATH];
+            int pathLength;
+
+            snprintf(candidate, sizeof(candidate), "%s%s", name, extensions[extIndex]);
+            if (category[0] != '\0') {
+                pathLength = snprintf(path, sizeof(path), "%s\\%s\\%s", basePath, category, candidate);
+            } else {
+                pathLength = snprintf(path, sizeof(path), "%s\\%s", basePath, candidate);
+            }
+            if (pathLength < 0 || pathLength >= (int)sizeof(path)) {
+                continue;
+            }
+
+            FILE* stream = compat_fopen(path, "rb");
+            if (stream == nullptr) {
+                continue;
+            }
+            fclose(stream);
+
+            // Make relative paths explicit so xfileOpen does not search other sources again.
+            bool hasDrive = path[1] == ':';
+            int destLength;
+            if (path[0] != '/' && path[0] != '\\' && path[0] != '.' && !hasDrive) {
+                destLength = snprintf(dest, destSize, "./%s", path);
+            } else {
+                destLength = snprintf(dest, destSize, "%s", path);
+            }
+            if (destLength < 0 || (size_t)destLength >= destSize) {
+                dest[0] = '\0';
+                continue;
+            }
+            return true;
+        }
+    }
+
+    // Then check files directly inside each immediate subfolder.
+    if (category[0] != '\0') {
+        int patternLength = snprintf(pattern, sizeof(pattern), "%s\\%s\\*", basePath, category);
+        if (patternLength < 0 || patternLength >= (int)sizeof(pattern)) {
+            return false;
+        }
+    } else {
+        int patternLength = snprintf(pattern, sizeof(pattern), "%s\\*", basePath);
+        if (patternLength < 0 || patternLength >= (int)sizeof(pattern)) {
+            return false;
+        }
+    }
+    compat_windows_path_to_native(pattern);
+
+    if (fileFindFirst(pattern, &findData)) {
+        do {
+            if (!fileFindIsDirectory(&findData)) {
+                continue;
+            }
+
+            char* directoryName = fileFindGetName(&findData);
+            if (strcmp(directoryName, ".") == 0 || strcmp(directoryName, "..") == 0) {
+                continue;
+            }
+
+            char childCategory[COMPAT_MAX_PATH];
+            int childLength;
+            if (category[0] != '\0') {
+                childLength = snprintf(childCategory, sizeof(childCategory), "%s\\%s", category, directoryName);
+            } else {
+                childLength = snprintf(childCategory, sizeof(childCategory), "%s", directoryName);
+            }
+            if (childLength < 0 || childLength >= (int)sizeof(childCategory)) {
+                continue;
+            }
+
+            for (int extIndex = 0; extIndex < extensionsCount; extIndex++) {
+                for (int nameIndex = 0; nameIndex < (alternateFileName != nullptr && compat_stricmp(fileName, alternateFileName) != 0 ? 2 : 1); nameIndex++) {
+                    const char* name = nameIndex == 0 ? fileName : alternateFileName;
+                    char candidate[COMPAT_MAX_FNAME + COMPAT_MAX_EXT + 2];
+                    char path[COMPAT_MAX_PATH];
+                    snprintf(candidate, sizeof(candidate), "%s%s", name, extensions[extIndex]);
+
+                    int pathLength = snprintf(path, sizeof(path), "%s\\%s\\%s", basePath, childCategory, candidate);
+                    if (pathLength < 0 || pathLength >= (int)sizeof(path)) {
+                        continue;
+                    }
+
+                    FILE* stream = compat_fopen(path, "rb");
+                    if (stream == nullptr) {
+                        continue;
+                    }
+                    fclose(stream);
+
+                    bool hasDrive = path[1] == ':';
+                    int destLength;
+                    if (path[0] != '/' && path[0] != '\\' && path[0] != '.' && !hasDrive) {
+                        destLength = snprintf(dest, destSize, "./%s", path);
+                    } else {
+                        destLength = snprintf(dest, destSize, "%s", path);
+                    }
+                    if (destLength < 0 || (size_t)destLength >= destSize) {
+                        dest[0] = '\0';
+                        continue;
+                    }
+
+                    findFindClose(&findData);
+                    return true;
+                }
+            }
+        } while (fileFindNext(&findData));
+    }
+
+    findFindClose(&findData);
+    return false;
+}
+
+static bool xfileFindSoundFileInDBase(DBase* dbase, const char* categoryPath, const char* fileName, const char* alternateFileName, const char* const* extensions, int extensionsCount, char* dest, size_t destSize)
+{
+    char category[COMPAT_MAX_PATH];
+    char prefix[COMPAT_MAX_PATH];
+
+    if (snprintf(category, sizeof(category), "%s", categoryPath) >= (int)sizeof(category)) {
+        return false;
+    }
+    for (char* p = category; *p != '\0'; p++) {
+        if (*p == '/') {
+            *p = '\\';
+        }
+    }
+    size_t categoryLength = strlen(category);
+    while (categoryLength > 0 && category[categoryLength - 1] == '\\') {
+        category[--categoryLength] = '\0';
+    }
+    if (snprintf(prefix, sizeof(prefix), "%s\\", category) >= (int)sizeof(prefix)) {
+        return false;
+    }
+
+    // Check the category root before looking at any subfolders.
+    for (int extIndex = 0; extIndex < extensionsCount; extIndex++) {
+        for (int nameIndex = 0; nameIndex < (alternateFileName != nullptr && compat_stricmp(fileName, alternateFileName) != 0 ? 2 : 1); nameIndex++) {
+            const char* name = nameIndex == 0 ? fileName : alternateFileName;
+            char candidatePath[COMPAT_MAX_PATH];
+            int pathLength = snprintf(candidatePath, sizeof(candidatePath), "%s%s%s", prefix, name, extensions[extIndex]);
+            if (pathLength < 0 || pathLength >= (int)sizeof(candidatePath)) {
+                continue;
+            }
+
+            DFile* stream = dfileOpen(dbase, candidatePath, "rb");
+            if (stream == nullptr) {
+                continue;
+            }
+            dfileClose(stream);
+
+            int destLength = snprintf(dest, destSize, "%s", candidatePath);
+            if (destLength < 0 || (size_t)destLength >= destSize) {
+                dest[0] = '\0';
+                return false;
+            }
+            return true;
+        }
+    }
+
+    // DAT entries are sorted, each immediate child folder is encountered together.
+    char previousFolder[COMPAT_MAX_FNAME] = "";
+    size_t prefixLength = strlen(prefix);
+    for (int entryIndex = 0; entryIndex < dbase->entriesLength; entryIndex++) {
+        char entryPath[COMPAT_MAX_PATH];
+        snprintf(entryPath, sizeof(entryPath), "%s", dbase->entries[entryIndex].path);
+        for (char* p = entryPath; *p != '\0'; p++) {
+            if (*p == '/') {
+                *p = '\\';
+            }
+        }
+
+        bool matchesPrefix = true;
+        for (size_t index = 0; index < prefixLength; index++) {
+            if (entryPath[index] == '\0' || tolower((unsigned char)entryPath[index]) != tolower((unsigned char)prefix[index])) {
+                matchesPrefix = false;
+                break;
+            }
+        }
+        if (!matchesPrefix) {
+            continue;
+        }
+
+        const char* remainder = entryPath + prefixLength;
+        const char* separator = strchr(remainder, '\\');
+        if (separator == nullptr || separator == remainder) {
+            continue;
+        }
+
+        size_t folderLength = (size_t)(separator - remainder);
+        if (folderLength >= sizeof(previousFolder)) {
+            continue;
+        }
+
+        char folderName[COMPAT_MAX_FNAME];
+        memcpy(folderName, remainder, folderLength);
+        folderName[folderLength] = '\0';
+        if (compat_stricmp(folderName, previousFolder) == 0) {
+            continue;
+        }
+        snprintf(previousFolder, sizeof(previousFolder), "%s", folderName);
+
+        for (int extIndex = 0; extIndex < extensionsCount; extIndex++) {
+            for (int nameIndex = 0; nameIndex < (alternateFileName != nullptr && compat_stricmp(fileName, alternateFileName) != 0 ? 2 : 1); nameIndex++) {
+                const char* name = nameIndex == 0 ? fileName : alternateFileName;
+                char candidatePath[COMPAT_MAX_PATH];
+                int pathLength = snprintf(candidatePath, sizeof(candidatePath), "%s%s\\%s%s", prefix, folderName, name, extensions[extIndex]);
+                if (pathLength < 0 || pathLength >= (int)sizeof(candidatePath)) {
+                    continue;
+                }
+
+                DFile* stream = dfileOpen(dbase, candidatePath, "rb");
+                if (stream == nullptr) {
+                    continue;
+                }
+                dfileClose(stream);
+
+                int destLength = snprintf(dest, destSize, "%s", candidatePath);
+                if (destLength < 0 || (size_t)destLength >= destSize) {
+                    dest[0] = '\0';
+                    return false;
+                }
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 // 0x4DF11C
