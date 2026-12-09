@@ -196,7 +196,7 @@ static PreferenceDescription gPreferenceDescriptions[PREF_COUNT] = {
 
 static bool _usePipboyVolumeInPrefs()
 {
-    return !settings.enhancements.strict_vanilla;
+    return !settings.enhancements.strict_vanilla && settings.enhancements.vock_features;
 }
 
 static FrmImage _preferencesFrmImages[PREFERENCES_WINDOW_FRM_COUNT];
