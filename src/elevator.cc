@@ -976,27 +976,48 @@ static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode)
 }
 
 
+
 static void elevatorsInitFallout1()
 {
-    for (int i = 0; i < 12; i++) {
-        gElevatorBackgrounds[i] = gElevatorBackgroundsF1[i];
-        gElevatorLevels[i] = gElevatorLevelsF1[i];
-        memcpy(gElevatorDescriptions[i], gElevatorDescriptionsF1[i], sizeof(gElevatorDescriptionsF1[i]));
-        memcpy(gElevatorLevelLabels[i], gElevatorLevelLabelsF1[i], sizeof(gElevatorLevelLabelsF1[i]));
+    for (int index = 0; index < 12; index++) {
+        ElevatorData* elevator = elevatorDataFind(index);
+
+        if (elevator == nullptr) {
+            elevator = elevatorDataAdd(index, index, nullptr);
+        }
+
+        if (elevator == nullptr) {
+            debugPrint("\nelevatorsInitFallout1: Could not add elevator %d.", index);
+            return;
+        }
+
+        elevator->backgroundFrmId = gElevatorBackgroundsF1[index].backgroundFrmId;
+        elevator->panelFrmId = gElevatorBackgroundsF1[index].panelFrmId;
+        elevator->levelCount = gElevatorLevelsF1[index];
+
+        for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
+            elevator->levels[level].map = gElevatorDescriptionsF1[index][level].map;
+            elevator->levels[level].elevation = gElevatorDescriptionsF1[index][level].elevation;
+            elevator->levels[level].tile = gElevatorDescriptionsF1[index][level].tile;
+            elevator->levels[level].label = gElevatorLevelLabelsF1[index][level];
+        }
     }
+
+    debugPrint("\nelevatorsInitFallout1: Loaded 12 Fallout 1 elevators.");
 }
+
 
 
 void elevatorsInit()
 {
-    // Start with the appropriate game's built-in elevator definitions.
-    if (IS_FALLOUT_1()) {
-        elevatorsInitFallout1();
-    }
-
     // Build the registry before applying any configuration overrides.
     if (elevatorsBuildRegistryFromLegacyTables() == -1) {
         return;
+    }
+
+    // Start with the appropriate game's built-in elevator definitions.
+    if (IS_FALLOUT_1()) {
+        elevatorsInitFallout1();
     }
 
     const char* elevatorsFileName = settings.mod_settings.elevators_file.empty()
