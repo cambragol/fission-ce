@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <string.h>
+#include <stdint.h>
 
 #include <algorithm>
 
@@ -85,6 +86,9 @@ typedef struct ElevatorData {
 static ElevatorData* gElevatorData = nullptr;
 static int gElevatorDataCount = 0;
 static int gElevatorDataCapacity = 0;
+static int gElevatorDefaultGaugeAdjustMinElevation = 0;
+static int gElevatorDefaultGaugeAdjustAmount = 0;
+static bool gElevatorHasDefaultGaugeAdjust = false;
 
 static void elevatorDataInit(ElevatorData* elevator)
 {
@@ -170,8 +174,22 @@ static ElevatorData* elevatorDataFind(int id)
     return nullptr;
 }
 
-// Load elevator definitions from elevators.txt.
-static int elevatorsLoadDefinitionFile(const char* filename)
+static int elevatorGenerateModId(const char* modName, const char* section)
+{
+    char combined[320];
+    uint32_t hash = 5381;
+
+    snprintf(combined, sizeof(combined), "%s:%s", modName, section);
+
+    for (const unsigned char* p = (const unsigned char*)combined; *p != '\0'; p++) {
+        hash = ((hash << 5) + hash) + (uint32_t)tolower(*p);
+    }
+
+    // Keep mod IDs positive and separate from the original vanilla IDs.
+    return (int)(0x40000000u | (hash & 0x3FFFFFFFu));
+}
+
+static int elevatorsLoadDefinitionFile(const char* filename, const char* modName)
 {
     Config config;
 
@@ -182,6 +200,21 @@ static int elevatorsLoadDefinitionFile(const char* filename)
     if (!configRead(&config, filename, true)) {
         configFree(&config);
         return 0;
+    }
+
+    // Reset shared settings when loading the game's built-in definitions.
+    if (modName == nullptr) {
+        gElevatorDefaultGaugeAdjustMinElevation = 0;
+        gElevatorDefaultGaugeAdjustAmount = 0;
+        gElevatorHasDefaultGaugeAdjust = false;
+    }
+
+    // A mod can also override the shared Fallout 2 gauge adjustment.
+    if (configGetInt(&config, "Settings", "Fallout2DefaultGaugeAdjustMinElevation",
+            &gElevatorDefaultGaugeAdjustMinElevation)
+        && configGetInt(&config, "Settings", "Fallout2DefaultGaugeAdjustAmount",
+            &gElevatorDefaultGaugeAdjustAmount)) {
+        gElevatorHasDefaultGaugeAdjust = true;
     }
 
     int loadedCount = 0;
@@ -214,23 +247,31 @@ static int elevatorsLoadDefinitionFile(const char* filename)
 
         ElevatorData loaded;
         elevatorDataInit(&loaded);
+
         char* name;
 
-        if (!configGetInt(&config, section, "LegacyId", &loaded.legacyId)
-            || !configGetString(&config, section, "Name", &name)
+        // LegacyId is optional for new mod elevators. It's an override in this case.
+        configGetInt(&config, section, "LegacyId", &loaded.legacyId);
+
+        if (!configGetString(&config, section, "Name", &name)
             || !configGetInt(&config, section, "BackgroundFrm", &loaded.backgroundFrmId)
             || !configGetInt(&config, section, "PanelFrm", &loaded.panelFrmId)
             || !configGetInt(&config, section, "LevelCount", &loaded.levelCount)) {
             continue;
         }
 
-        loaded.id = loaded.legacyId;
+        if (loaded.legacyId >= 0) {
+            loaded.id = loaded.legacyId;
+        } else if (modName != nullptr && modName[0] != '\0') {
+            loaded.id = elevatorGenerateModId(modName, section);
+        } else {
+            continue;
+        }
 
         strncpy(loaded.name, name, sizeof(loaded.name) - 1);
         loaded.name[sizeof(loaded.name) - 1] = '\0';
 
-        if (loaded.legacyId < 0
-            || loaded.levelCount < 1
+        if (loaded.levelCount < 1
             || loaded.levelCount > ELEVATOR_LEVEL_MAX) {
             continue;
         }
@@ -240,7 +281,6 @@ static int elevatorsLoadDefinitionFile(const char* filename)
         for (int level = 0; level < loaded.levelCount; level++) {
             char key[40];
             char* value;
-            int number;
 
             snprintf(key, sizeof(key), "Level%dLabel", level + 1);
 
@@ -292,13 +332,15 @@ static int elevatorsLoadDefinitionFile(const char* filename)
 
             snprintf(key, sizeof(key), "GaugeAdjust%dMinElevation", rule + 1);
 
-            if (configGetInt(&config, section, key, &loaded.gaugeAdjustMinElevation[rule])) {
+            if (configGetInt(&config, section, key,
+                    &loaded.gaugeAdjustMinElevation[rule])) {
                 loaded.gaugeAdjustHasMin[rule] = true;
             }
 
             snprintf(key, sizeof(key), "GaugeAdjust%dMaxElevation", rule + 1);
 
-            if (configGetInt(&config, section, key, &loaded.gaugeAdjustMaxElevation[rule])) {
+            if (configGetInt(&config, section, key,
+                    &loaded.gaugeAdjustMaxElevation[rule])) {
                 loaded.gaugeAdjustHasMax[rule] = true;
             }
 
@@ -710,6 +752,11 @@ static int elevatorsBuildRegistryFromLegacyTables()
         gElevatorDataCapacity = 0;
     }
 
+    // Fallout 1 has its own fallback definitions, loaded separately.
+    if (IS_FALLOUT_1()) {
+        return 0;
+    }
+
     for (int index = 0; index < ELEVATORS_MAX; index++) {
         ElevatorData* elevator = elevatorDataAdd(index, index, nullptr);
 
@@ -825,28 +872,36 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
         }
     }
 
+
     if (IS_FALLOUT_1()) {
-        // F1 CE's elevator_select adjustment.
+        // F1's Glow elevator has a special adjustment on entry.
         if (elevator == ELEVATOR_GLOW_LOWER && *mapPtr == 42) {
             *elevationPtr -= 2;
         }
     } else {
-        if (elevator == ELEVATOR_SIERRA_2) {
-            if (*elevationPtr <= 2) {
-                *elevationPtr -= 2;
-            } else {
-                *elevationPtr -= 3;
+        // Apply this elevator's own adjustment rules first.
+        for (int rule = 0; rule < elevatorData->gaugeAdjustCount; rule++) {
+            bool matches = true;
+
+            if (elevatorData->gaugeAdjustHasMin[rule]
+                && *elevationPtr < elevatorData->gaugeAdjustMinElevation[rule]) {
+                matches = false;
             }
-        } else if (elevator == ELEVATOR_MILITARY_BASE_LOWER) {
-            if (*elevationPtr >= 2) {
-                *elevationPtr -= 2;
+
+            if (elevatorData->gaugeAdjustHasMax[rule]
+                && *elevationPtr > elevatorData->gaugeAdjustMaxElevation[rule]) {
+                matches = false;
             }
-        } else if (elevator == ELEVATOR_MILITARY_BASE_UPPER && *elevationPtr == 4) {
-            *elevationPtr -= 2;
+
+            if (matches) {
+                *elevationPtr += elevatorData->gaugeAdjustAmount[rule];
+            }
         }
 
-        if (*elevationPtr > 3) {
-            *elevationPtr -= 3;
+        // Apply the shared Fallout 2 adjustment afterwards.
+        if (gElevatorHasDefaultGaugeAdjust
+            && *elevationPtr >= gElevatorDefaultGaugeAdjustMinElevation) {
+            *elevationPtr += gElevatorDefaultGaugeAdjustAmount;
         }
     }
 
@@ -1174,8 +1229,6 @@ static void elevatorsInitFallout1()
     debugPrint("\nelevatorsInitFallout1: Loaded 12 Fallout 1 elevators.");
 }
 
-
-
 void elevatorsInit()
 {
     // Build the registry before applying any configuration overrides.
@@ -1188,6 +1241,18 @@ void elevatorsInit()
         elevatorsInitFallout1();
     }
 
+    // Load the game's main elevator definitions.
+    const char* definitionFile;
+
+    if (IS_FALLOUT_1()) {
+        definitionFile = GAME_DATA_PATH("elevators_f1.txt");
+    } else {
+        definitionFile = GAME_DATA_PATH("elevators.txt");
+    }
+
+    elevatorsLoadDefinitionFile(definitionFile, nullptr);
+
+    // Apply legacy sfall elevator configuration as an override.
     const char* elevatorsFileName = settings.mod_settings.elevators_file.empty()
         ? nullptr
         : settings.mod_settings.elevators_file.c_str();
@@ -1272,16 +1337,6 @@ void elevatorsInit()
             configFree(&elevatorsConfig);
         }
     }
-    const char* definitionFile;
-
-    if (IS_FALLOUT_1()) {
-        definitionFile = GAME_DATA_PATH("elevators_f1.txt");
-    } else {
-        definitionFile = GAME_DATA_PATH("elevators.txt");
-    }
-
-    elevatorsLoadDefinitionFile(definitionFile);
 }
-
 
 } // namespace fallout
