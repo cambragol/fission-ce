@@ -18,6 +18,7 @@
 #include "interface.h"
 #include "kb.h"
 #include "map.h"
+#include "memory.h"
 #include "mod_config.h"
 #include "pipboy.h"
 #include "scripts.h"
@@ -53,6 +54,100 @@ typedef struct ElevatorDescription {
     int elevation;
     int tile;
 } ElevatorDescription;
+
+typedef struct ElevatorLevelData {
+    int map;
+    int elevation;
+    int tile;
+    char label;
+} ElevatorLevelData;
+
+typedef struct ElevatorData {
+    int id;
+    int legacyId;
+    char name[64];
+
+    int backgroundFrmId;
+    int panelFrmId;
+    int levelCount;
+
+    ElevatorLevelData levels[ELEVATOR_LEVEL_MAX];
+} ElevatorData;
+
+static ElevatorData* gElevatorData = nullptr;
+static int gElevatorDataCount = 0;
+static int gElevatorDataCapacity = 0;
+
+static void elevatorDataInit(ElevatorData* elevator)
+{
+    memset(elevator, 0, sizeof(ElevatorData));
+
+    elevator->id = -1;
+    elevator->legacyId = -1;
+    elevator->backgroundFrmId = -1;
+    elevator->panelFrmId = -1;
+
+    for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
+        elevator->levels[level].map = -1;
+        elevator->levels[level].tile = -1;
+        elevator->levels[level].label = '\0';
+    }
+}
+
+static int elevatorDataReserve(int requiredCount)
+{
+    ElevatorData* newData;
+    int newCapacity;
+
+    if (requiredCount <= gElevatorDataCapacity) {
+        return 0;
+    }
+
+    newCapacity = (gElevatorDataCapacity == 0) ? 16 : gElevatorDataCapacity;
+
+    while (newCapacity < requiredCount) {
+        newCapacity *= 2;
+    }
+
+    if (gElevatorData == nullptr) {
+        newData = (ElevatorData*)internal_malloc(sizeof(*gElevatorData) * newCapacity);
+    } else {
+        newData = (ElevatorData*)internal_realloc(gElevatorData, sizeof(*gElevatorData) * newCapacity);
+    }
+
+    if (newData == nullptr) {
+        return -1;
+    }
+
+    gElevatorData = newData;
+    gElevatorDataCapacity = newCapacity;
+
+    return 0;
+}
+
+static ElevatorData* elevatorDataAdd(int id, int legacyId, const char* name)
+{
+    ElevatorData* elevator;
+
+    if (elevatorDataReserve(gElevatorDataCount + 1) == -1) {
+        return nullptr;
+    }
+
+    elevator = &gElevatorData[gElevatorDataCount];
+    elevatorDataInit(elevator);
+
+    elevator->id = id;
+    elevator->legacyId = legacyId;
+
+    if (name != nullptr) {
+        strncpy(elevator->name, name, sizeof(elevator->name) - 1);
+        elevator->name[sizeof(elevator->name) - 1] = '\0';
+    }
+
+    gElevatorDataCount++;
+
+    return elevator;
+}
 
 static int elevatorWindowInit(int elevator);
 static void elevatorWindowFree();
@@ -424,6 +519,58 @@ static const char gElevatorLevelLabelsF1[12][ELEVATOR_LEVEL_MAX] = {
     { '1', '2', '3', '\0' },
     { '4', '5', '6', '\0' },
 };
+
+static int elevatorsBuildRegistryFromLegacyTables()
+{
+    if (gElevatorData != nullptr) {
+        internal_free(gElevatorData);
+        gElevatorData = nullptr;
+        gElevatorDataCount = 0;
+        gElevatorDataCapacity = 0;
+    }
+
+    for (int index = 0; index < ELEVATORS_MAX; index++) {
+        ElevatorData* elevator = elevatorDataAdd(index, index, nullptr);
+
+        if (elevator == nullptr) {
+            debugPrint("\nelevatorsBuildRegistryFromLegacyTables: Memory allocation failed.");
+
+            if (gElevatorData != nullptr) {
+                internal_free(gElevatorData);
+                gElevatorData = nullptr;
+            }
+
+            gElevatorDataCount = 0;
+            gElevatorDataCapacity = 0;
+
+            return -1;
+        }
+
+        elevator->backgroundFrmId = gElevatorBackgrounds[index].backgroundFrmId;
+        elevator->panelFrmId = gElevatorBackgrounds[index].panelFrmId;
+
+        elevator->levelCount = gElevatorLevels[index];
+
+        if (elevator->levelCount < 0) {
+            elevator->levelCount = 0;
+        }
+
+        if (elevator->levelCount > ELEVATOR_LEVEL_MAX) {
+            elevator->levelCount = ELEVATOR_LEVEL_MAX;
+        }
+
+        for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
+            elevator->levels[level].map = gElevatorDescriptions[index][level].map;
+            elevator->levels[level].elevation = gElevatorDescriptions[index][level].elevation;
+            elevator->levels[level].tile = gElevatorDescriptions[index][level].tile;
+            elevator->levels[level].label = gElevatorLevelLabels[index][level];
+        }
+    }
+
+    debugPrint("\nelevatorsBuildRegistryFromLegacyTables: Loaded %d elevators.", gElevatorDataCount);
+
+    return 0;
+}
 
 // 0x51862C
 static const char* gElevatorSoundEffects[ELEVATOR_LEVEL_MAX - 1][ELEVATOR_LEVEL_MAX] = {
@@ -861,6 +1008,7 @@ void elevatorsInit()
             configFree(&elevatorsConfig);
         }
     }
+    elevatorsBuildRegistryFromLegacyTables();
 }
 
 } // namespace fallout

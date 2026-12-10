@@ -5361,7 +5361,7 @@ static void wmMapUpdateFromConfig(MapInfo* map, Config* config, const char* sect
 }
 
 // Find a map by lookup_name, return index or -1 if not found
-static int wmMapFindIndexByLookupName(const char* lookupName)
+int wmMapFindIndexByLookupName(const char* lookupName)
 {
     for (int i = 0; i < wmMaxMapNum; i++) {
         if (wmMapInfoList[i].lookupName[0] != '\0' && strcmp(wmMapInfoList[i].lookupName, lookupName) == 0) {
