@@ -72,6 +72,14 @@ typedef struct ElevatorData {
     int levelCount;
 
     ElevatorLevelData levels[ELEVATOR_LEVEL_MAX];
+
+    int gaugeAdjustCount;
+    int gaugeAdjustMinElevation[2];
+    int gaugeAdjustMaxElevation[2];
+    int gaugeAdjustAmount[2];
+    bool gaugeAdjustHasMin[2];
+    bool gaugeAdjustHasMax[2];
+
 } ElevatorData;
 
 static ElevatorData* gElevatorData = nullptr;
@@ -162,8 +170,7 @@ static ElevatorData* elevatorDataFind(int id)
     return nullptr;
 }
 
-// Load elevator definitions from a shared definition file.
-// Existing IDs are updated; new IDs are added to the registry.
+// Load elevator definitions from elevators.txt.
 static int elevatorsLoadDefinitionFile(const char* filename)
 {
     Config config;
@@ -174,98 +181,143 @@ static int elevatorsLoadDefinitionFile(const char* filename)
 
     if (!configRead(&config, filename, true)) {
         configFree(&config);
-        debugPrint("\nelevatorsLoadDefinitionFile: Could not read %s", filename);
         return 0;
     }
 
     int loadedCount = 0;
+    int sectionCount = configGetSectionCount(&config);
 
-    // Elevator sections are numbered sequentially, starting at zero.
-    for (int elevatorIndex = 0; elevatorIndex < 10000; elevatorIndex++) {
-        char section[40];
-        snprintf(section, sizeof(section), "Elevator %d", elevatorIndex);
+    for (int sectionIndex = 0; sectionIndex < sectionCount; sectionIndex++) {
+        char section[256];
 
-        char* name;
-        if (!configGetString(&config, section, "name", &name)) {
-            break;
+        if (!configGetSectionKey(&config, sectionIndex, section, sizeof(section))) {
+            continue;
+        }
+
+        // Elevator sections use numeric names such as [00],[01],[02] etc.
+        if (section[0] < '0' || section[0] > '9') {
+            continue;
+        }
+
+        bool numericSection = true;
+
+        for (int i = 0; section[i] != '\0'; i++) {
+            if (section[i] < '0' || section[i] > '9') {
+                numericSection = false;
+                break;
+            }
+        }
+
+        if (!numericSection) {
+            continue;
         }
 
         ElevatorData loaded;
-        memset(&loaded, 0, sizeof(loaded));
+        elevatorDataInit(&loaded);
+        char* name;
 
-        loaded.id = elevatorIndex;
-        loaded.legacyId = -1;
+        if (!configGetInt(&config, section, "LegacyId", &loaded.legacyId)
+            || !configGetString(&config, section, "Name", &name)
+            || !configGetInt(&config, section, "BackgroundFrm", &loaded.backgroundFrmId)
+            || !configGetInt(&config, section, "PanelFrm", &loaded.panelFrmId)
+            || !configGetInt(&config, section, "LevelCount", &loaded.levelCount)) {
+            continue;
+        }
+
+        loaded.id = loaded.legacyId;
 
         strncpy(loaded.name, name, sizeof(loaded.name) - 1);
         loaded.name[sizeof(loaded.name) - 1] = '\0';
 
-        if (!configGetInt(&config, section, "background_frm", &loaded.backgroundFrmId)
-            || !configGetInt(&config, section, "panel_frm", &loaded.panelFrmId)
-            || !configGetInt(&config, section, "level_count", &loaded.levelCount)) {
-            debugPrint("\nelevatorsLoadDefinitionFile: Incomplete definition for elevator %d", elevatorIndex);
-            continue;
-        }
-
-        if (loaded.levelCount < 1 || loaded.levelCount > ELEVATOR_LEVEL_MAX) {
-            debugPrint("\nelevatorsLoadDefinitionFile: Invalid floor count for elevator %d", elevatorIndex);
+        if (loaded.legacyId < 0
+            || loaded.levelCount < 1
+            || loaded.levelCount > ELEVATOR_LEVEL_MAX) {
             continue;
         }
 
         bool valid = true;
 
         for (int level = 0; level < loaded.levelCount; level++) {
-            char key[32];
-            char* mapName;
-            int label;
+            char key[40];
+            char* value;
+            int number;
 
-            snprintf(key, sizeof(key), "map_%d", level + 1);
-            if (!configGetString(&config, section, key, &mapName)) {
+            snprintf(key, sizeof(key), "Level%dLabel", level + 1);
+
+            if (!configGetString(&config, section, key, &value)
+                || value[0] == '\0') {
                 valid = false;
                 break;
             }
 
-            loaded.levels[level].map = wmMapFindIndexByLookupName(mapName);
+            loaded.levels[level].label = value[0];
+
+            snprintf(key, sizeof(key), "Level%dMap", level + 1);
+
+            if (!configGetString(&config, section, key, &value)) {
+                valid = false;
+                break;
+            }
+
+            loaded.levels[level].map = wmMapFindIndexByLookupName(value);
+
             if (loaded.levels[level].map == -1) {
-                debugPrint("\nelevatorsLoadDefinitionFile: Unknown map '%s' in elevator %d", mapName, elevatorIndex);
                 valid = false;
                 break;
             }
 
-            snprintf(key, sizeof(key), "elevation_%d", level + 1);
+            snprintf(key, sizeof(key), "Level%dElevation", level + 1);
+
             if (!configGetInt(&config, section, key, &loaded.levels[level].elevation)) {
                 valid = false;
                 break;
             }
 
-            snprintf(key, sizeof(key), "tile_%d", level + 1);
+            snprintf(key, sizeof(key), "Level%dTile", level + 1);
+
             if (!configGetInt(&config, section, key, &loaded.levels[level].tile)) {
                 valid = false;
                 break;
             }
-
-            snprintf(key, sizeof(key), "label_%d", level + 1);
-            if (!configGetInt(&config, section, key, &label)) {
-                valid = false;
-                break;
-            }
-
-            loaded.levels[level].label = (char)label;
         }
 
         if (!valid) {
-            debugPrint("\nelevatorsLoadDefinitionFile: Invalid floor data for elevator %d", elevatorIndex);
             continue;
         }
 
-        ElevatorData* elevator = elevatorDataFind(elevatorIndex);
+        // Read up to two optional gauge adjustment rules.
+        for (int rule = 0; rule < 2; rule++) {
+            char key[48];
+            int amount;
+
+            snprintf(key, sizeof(key), "GaugeAdjust%dMinElevation", rule + 1);
+
+            if (configGetInt(&config, section, key, &loaded.gaugeAdjustMinElevation[rule])) {
+                loaded.gaugeAdjustHasMin[rule] = true;
+            }
+
+            snprintf(key, sizeof(key), "GaugeAdjust%dMaxElevation", rule + 1);
+
+            if (configGetInt(&config, section, key, &loaded.gaugeAdjustMaxElevation[rule])) {
+                loaded.gaugeAdjustHasMax[rule] = true;
+            }
+
+            snprintf(key, sizeof(key), "GaugeAdjust%dAmount", rule + 1);
+
+            if (configGetInt(&config, section, key, &amount)) {
+                loaded.gaugeAdjustAmount[rule] = amount;
+                loaded.gaugeAdjustCount = rule + 1;
+            }
+        }
+
+        ElevatorData* elevator = elevatorDataFind(loaded.id);
 
         if (elevator == nullptr) {
-            elevator = elevatorDataAdd(elevatorIndex, -1, loaded.name);
+            elevator = elevatorDataAdd(loaded.id, loaded.legacyId, loaded.name);
         }
 
         if (elevator == nullptr) {
             configFree(&config);
-            debugPrint("\nelevatorsLoadDefinitionFile: Could not add elevator %d", elevatorIndex);
             return -1;
         }
 
@@ -274,8 +326,6 @@ static int elevatorsLoadDefinitionFile(const char* filename)
     }
 
     configFree(&config);
-
-    debugPrint("\nelevatorsLoadDefinitionFile: Loaded %d elevators from %s", loadedCount, filename);
 
     return loadedCount;
 }
