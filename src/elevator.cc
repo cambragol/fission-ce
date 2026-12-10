@@ -986,61 +986,95 @@ static void elevatorsInitFallout1()
     }
 }
 
+
 void elevatorsInit()
 {
-    // F1 CE hardcodes its elevator data. Swap in F1's tables
-    // before considering the ini file. Mods can still override via
-    // elevators.ini if they set one - the F1 defaults are just the
-    // baseline.
+    // Start with the appropriate game's built-in elevator definitions.
     if (IS_FALLOUT_1()) {
         elevatorsInitFallout1();
     }
 
-    const char* elevatorsFileName = settings.mod_settings.elevators_file.empty() ? nullptr : settings.mod_settings.elevators_file.c_str();
+    // Build the registry before applying any configuration overrides.
+    if (elevatorsBuildRegistryFromLegacyTables() == -1) {
+        return;
+    }
+
+    const char* elevatorsFileName = settings.mod_settings.elevators_file.empty()
+        ? nullptr
+        : settings.mod_settings.elevators_file.c_str();
+
     if (elevatorsFileName != nullptr) {
         Config elevatorsConfig;
         if (configInit(&elevatorsConfig)) {
             if (configRead(&elevatorsConfig, elevatorsFileName, false)) {
                 char sectionKey[4];
                 char key[32];
+
+                // Apply the settings for each existing elevator.
                 for (int index = 0; index < ELEVATORS_MAX; index++) {
+                    ElevatorData* elevatorData = elevatorDataFind(index);
+                    if (elevatorData == nullptr) {
+                        continue;
+                    }
+
                     snprintf(sectionKey, sizeof(sectionKey), "%d", index);
 
                     if (index >= ELEVATOR_COUNT) {
                         int levels = 0;
                         configGetInt(&elevatorsConfig, sectionKey, "ButtonCount", &levels);
-                        gElevatorLevels[index] = std::clamp(levels, 2, ELEVATOR_LEVEL_MAX);
+
+                        if (levels < 2) {
+                            levels = 2;
+                        }
+                        if (levels > ELEVATOR_LEVEL_MAX) {
+                            levels = ELEVATOR_LEVEL_MAX;
+                        }
+
+                        elevatorData->levelCount = levels;
                     }
 
-                    configGetInt(&elevatorsConfig, sectionKey, "MainFrm", &(gElevatorBackgrounds[index].backgroundFrmId));
-                    configGetInt(&elevatorsConfig, sectionKey, "ButtonsFrm", &(gElevatorBackgrounds[index].panelFrmId));
+                    configGetInt(&elevatorsConfig, sectionKey, "MainFrm", &elevatorData->backgroundFrmId);
+                    configGetInt(&elevatorsConfig, sectionKey, "ButtonsFrm", &elevatorData->panelFrmId);
 
                     for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
                         snprintf(key, sizeof(key), "ID%d", level + 1);
-                        configGetInt(&elevatorsConfig, sectionKey, key, &(gElevatorDescriptions[index][level].map));
+                        configGetInt(&elevatorsConfig, sectionKey, key, &elevatorData->levels[level].map);
 
                         snprintf(key, sizeof(key), "Elevation%d", level + 1);
-                        configGetInt(&elevatorsConfig, sectionKey, key, &(gElevatorDescriptions[index][level].elevation));
+                        configGetInt(&elevatorsConfig, sectionKey, key, &elevatorData->levels[level].elevation);
 
                         snprintf(key, sizeof(key), "Tile%d", level + 1);
-                        configGetInt(&elevatorsConfig, sectionKey, key, &(gElevatorDescriptions[index][level].tile));
+                        configGetInt(&elevatorsConfig, sectionKey, key, &elevatorData->levels[level].tile);
                     }
                 }
 
-                // NOTE: Sfall implementation is slightly different. It uses one
-                // loop and stores `type` value in a separate lookup table. This
-                // value is then used in the certain places to remap from
-                // requested elevator to the new one.
+                // The Image setting reuses another elevator's appearance,
+                // floor count and floor labels.
                 for (int index = 0; index < ELEVATORS_MAX; index++) {
                     snprintf(sectionKey, sizeof(sectionKey), "%d", index);
 
                     int type;
                     if (configGetInt(&elevatorsConfig, sectionKey, "Image", &type)) {
-                        type = std::clamp(type, 0, ELEVATORS_MAX - 1);
+                        if (type < 0) {
+                            type = 0;
+                        }
+                        if (type >= ELEVATORS_MAX) {
+                            type = ELEVATORS_MAX - 1;
+                        }
+
                         if (index != type) {
-                            memcpy(&(gElevatorBackgrounds[index]), &(gElevatorBackgrounds[type]), sizeof(*gElevatorBackgrounds));
-                            memcpy(&(gElevatorLevels[index]), &(gElevatorLevels[type]), sizeof(*gElevatorLevels));
-                            memcpy(&(gElevatorLevelLabels[index]), &(gElevatorLevelLabels[type]), sizeof(*gElevatorLevelLabels));
+                            ElevatorData* elevatorData = elevatorDataFind(index);
+                            ElevatorData* sourceData = elevatorDataFind(type);
+
+                            if (elevatorData != nullptr && sourceData != nullptr) {
+                                elevatorData->backgroundFrmId = sourceData->backgroundFrmId;
+                                elevatorData->panelFrmId = sourceData->panelFrmId;
+                                elevatorData->levelCount = sourceData->levelCount;
+
+                                for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
+                                    elevatorData->levels[level].label = sourceData->levels[level].label;
+                                }
+                            }
                         }
                     }
                 }
@@ -1049,7 +1083,7 @@ void elevatorsInit()
             configFree(&elevatorsConfig);
         }
     }
-    elevatorsBuildRegistryFromLegacyTables();
 }
+
 
 } // namespace fallout
