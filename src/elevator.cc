@@ -164,7 +164,7 @@ static ElevatorData* elevatorDataFind(int id)
 
 static int elevatorWindowInit(ElevatorData* elevator);
 static void elevatorWindowFree();
-static int elevatorGetLevelFromKeyCode(ElevatorData* elevator, int keyCode);
+static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode);
 
 // 0x43E950
 static const int gElevatorFrmIds[ELEVATOR_FRM_COUNT] = {
@@ -801,6 +801,10 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
 // 0x43F324
 static int elevatorWindowInit(ElevatorData* elevatorData)
 {
+    if (elevatorData == nullptr) {
+        return -1;
+    }
+
     gElevatorWindowIsoWasEnabled = isoDisable();
     colorCycleDisable();
 
@@ -949,17 +953,20 @@ static void elevatorWindowFree()
 }
 
 // 0x43F73C
+
 static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode)
 {
-    int index;
+    if (elevatorData == nullptr) {
+        return 0;
+    }
 
-    for (index = 0; index < elevatorData->levelCount; index++) {
+    for (int index = 0; index < elevatorData->levelCount; index++) {
         char c = elevatorData->levels[index].label;
-
         if (c == '\0') {
             break;
         }
 
+        // Compare the pressed key with this floor's label.
         if (c == (char)(keyCode & 0xFF)) {
             return index + 1;
         }
@@ -967,6 +974,7 @@ static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode)
 
     return 0;
 }
+
 
 static void elevatorsInitFallout1()
 {
