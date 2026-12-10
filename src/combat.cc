@@ -10,6 +10,7 @@
 #include "automap.h"
 #include "color.h"
 #include "combat_ai.h"
+#include "combat_settings.h"
 #include "critter.h"
 #include "db.h"
 #include "debug.h"
@@ -55,13 +56,6 @@ namespace fallout {
 #define CALLED_SHOT_WINDOW_Y (20)
 #define CALLED_SHOT_WINDOW_WIDTH (504)
 #define CALLED_SHOT_WINDOW_HEIGHT (309)
-
-typedef enum DamageCalculationType {
-    DAMAGE_CALCULATION_TYPE_VANILLA = 0,
-    DAMAGE_CALCULATION_TYPE_GLOVZ = 1,
-    DAMAGE_CALCULATION_TYPE_GLOVZ_WITH_DAMAGE_MULTIPLIER_TWEAK = 2,
-    DAMAGE_CALCULATION_TYPE_YAAM = 5,
-} DamageCalculationType;
 
 typedef struct CombatAiInfo {
     Object* friendlyDead;
@@ -138,7 +132,6 @@ static int calledShotSelectHitLocation(Object* critter, int* hitLocation, int hi
 static void criticalsInit();
 static void criticalsReset();
 static void criticalsExit();
-static void burstModInit();
 static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* leftRoundsPtr, int* rightRoundsPtr);
 static void unarmedInit();
 static void unarmedInitVanilla();
@@ -1982,10 +1975,6 @@ static const char* gCritDataMemberKeys[CRIT_DATA_MEMBER_COUNT] = {
 };
 
 static bool gBurstModEnabled = false;
-static int gBurstModCenterMultiplier = MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_MULTIPLIER;
-static int gBurstModCenterDivisor = MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_DIVISOR;
-static int gBurstModTargetMultiplier = MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_MULTIPLIER;
-static int gBurstModTargetDivisor = MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_DIVISOR;
 static UnarmedHitDescription gUnarmedHitDescriptions[HIT_MODE_COUNT];
 static int gDamageCalculationType;
 
@@ -2030,8 +2019,8 @@ int combatInit()
     messageListRepositorySetStandardMessageList(STANDARD_MESSAGE_LIST_COMBAT, &gCombatMessageList);
 
     // SFALL
+    combatSettingsInit();
     criticalsInit();
-    burstModInit();
     unarmedInit();
     damageModInit();
     combat_reset_hit_location_penalty();
@@ -2302,8 +2291,8 @@ static bool _combat_safety_invalidate_weapon_func(Object* attacker, Object* weap
     int damageType = weaponGetDamageType(attacker, weapon);
 
     if (damageRadius > 0) {
-        if (intelligence < 5) {
-            damageRadius -= 5 - intelligence;
+        if (intelligence < gCombatSettings.safetyIntThreshold) {
+            damageRadius -= gCombatSettings.safetyRadiusReduction * (gCombatSettings.safetyIntThreshold - intelligence);
             if (damageRadius < 0) {
                 damageRadius = 0;
             }
@@ -3641,9 +3630,11 @@ static bool _check_ranged_miss(Attack* attack)
                     }
 
                     if (critter != attack->defender) {
-                        int v6 = attackDetermineToHit(attack->attacker, attack->attacker->tile, critter, attack->defenderHitLocation, attack->hitMode, true) / 3;
+                        int v6 = attackDetermineToHit(attack->attacker, attack->attacker->tile, critter,
+                                     attack->defenderHitLocation, attack->hitMode, true)
+                            / gCombatSettings.rangedMissAccuracyDivisor;
                         if (critterIsDead(critter)) {
-                            v6 = 5;
+                            v6 = gCombatSettings.rangedMissDeadChance;
                         }
 
                         if (randomBetween(1, 100) <= v6) {
@@ -3780,7 +3771,7 @@ static int _compute_spray(Attack* attack, int accuracy, int* roundsHitMainTarget
     int rightRounds;
     if (anim == ANIM_FIRE_BURST) {
         // SFALL: Burst mod.
-        if (gBurstModEnabled) {
+        if (gCombatSettings.burstModEnabled) {
             mainTargetRounds = burstModComputeRounds(ammoQuantity, &centerRounds, &leftRounds, &rightRounds);
         } else {
             centerRounds = ammoQuantity / 3;
@@ -4155,15 +4146,15 @@ static int attackComputeCriticalHit(Attack* attack)
     chance += critterGetStat(attack->attacker, STAT_BETTER_CRITICALS);
 
     int effect;
-    if (chance <= 20)
+    if (chance <= gCombatSettings.critEffectThreshold[0])
         effect = 0;
-    else if (chance <= 45)
+    else if (chance <= gCombatSettings.critEffectThreshold[1])
         effect = 1;
-    else if (chance <= 70)
+    else if (chance <= gCombatSettings.critEffectThreshold[2])
         effect = 2;
-    else if (chance <= 90)
+    else if (chance <= gCombatSettings.critEffectThreshold[3])
         effect = 3;
-    else if (chance <= 100)
+    else if (chance <= gCombatSettings.critEffectThreshold[4])
         effect = 4;
     else
         effect = 5;
@@ -4239,7 +4230,7 @@ static int attackComputeCriticalFailure(Attack* attack)
 
         // In strict vanilla mode, ignore the config and always enforce the 6‑day limit.
         // Otherwise, only enforce if the removal feature is not enabled.
-        if ((settings.enhancements.strict_vanilla || !settings.enhancements.remove_criticals_time_limits) && (gameTime / GAME_TIME_TICKS_PER_DAY < 6)) {
+        if ((settings.enhancements.strict_vanilla || !settings.enhancements.remove_criticals_time_limits) && (gameTime / GAME_TIME_TICKS_PER_DAY < (unsigned)gCombatSettings.playerGraceDays)) {
             return 0;
         }
     }
@@ -4250,16 +4241,16 @@ static int attackComputeCriticalFailure(Attack* attack)
         criticalFailureTableIndex = 0;
     }
 
-    int chance = randomBetween(1, 100) - 5 * (critterGetStat(attack->attacker, STAT_LUCK) - 5);
+    int chance = randomBetween(1, 100) - gCombatSettings.critFailureLuckPenalty * (critterGetStat(attack->attacker, STAT_LUCK) - 5);
 
     int effect;
-    if (chance <= 20)
+    if (chance <= gCombatSettings.critFailureThreshold[0])
         effect = 0;
-    else if (chance <= 50)
+    else if (chance <= gCombatSettings.critFailureThreshold[1])
         effect = 1;
-    else if (chance <= 75)
+    else if (chance <= gCombatSettings.critFailureThreshold[2])
         effect = 2;
-    else if (chance <= 95)
+    else if (chance <= gCombatSettings.critFailureThreshold[3])
         effect = 3;
     else
         effect = 4;
@@ -4283,7 +4274,8 @@ static int attackComputeCriticalFailure(Attack* attack)
     }
 
     if ((attack->attackerFlags & DAM_HURT_SELF) != DAM_NONE) {
-        attack->attackerDamage += randomBetween(1, 5);
+        attack->attackerDamage += randomBetween(gCombatSettings.critFailureSelfDamageMin,
+            gCombatSettings.critFailureSelfDamageMax);
     }
 
     if ((attack->attackerFlags & DAM_LOSE_TURN) != DAM_NONE) {
@@ -4391,14 +4383,14 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, in
             int weaponPerk = weaponGetPerk(weapon);
             switch (weaponPerk) {
             case PERK_WEAPON_LONG_RANGE:
-                perceptionBonusMult = 4;
+                perceptionBonusMult = gCombatSettings.rangedPerceptionLongRange;
                 break;
             case PERK_WEAPON_SCOPE_RANGE:
-                perceptionBonusMult = 5;
-                minEffectiveDist = 8;
+                perceptionBonusMult = gCombatSettings.rangedPerceptionScope;
+                minEffectiveDist = gCombatSettings.scopeMinEffective;
                 break;
             default:
-                perceptionBonusMult = 2;
+                perceptionBonusMult = gCombatSettings.rangedPerceptionDefault;
                 break;
             }
 
@@ -4434,12 +4426,12 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, in
 
             if (distanceMod >= 0) {
                 if ((attacker->data.critter.combat.results & DAM_BLIND) != 0) {
-                    distanceMod *= -12;
+                    distanceMod *= gCombatSettings.rangedDistanceBlindMult;
                 } else {
-                    distanceMod *= -4;
+                    distanceMod *= gCombatSettings.rangedDistanceNormalMult;
                 }
             } else {
-                distanceMod *= -4;
+                distanceMod *= gCombatSettings.rangedDistanceNormalMult;
             }
 
             if (useDistance || distanceMod > 0) {
@@ -4452,29 +4444,29 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, in
                 _combat_is_shot_blocked(attacker, tile, defender->tile, defender, &numCrittersInLof);
             }
 
-            toHit -= 10 * numCrittersInLof;
+            toHit -= gCombatSettings.lofCritterPenalty * numCrittersInLof;
         }
 
         if (attacker == gDude && traitIsSelected(TRAIT_ONE_HANDER)) {
             if (weaponIsTwoHanded(weapon)) {
-                toHit -= 40;
+                toHit += gCombatSettings.oneHanderTwoHandedPenalty;
             } else {
-                toHit += 20;
+                toHit += gCombatSettings.oneHanderOneHandedBonus;
             }
         }
 
         int minStrength = weaponGetMinStrengthRequired(weapon);
         int minStrengthMod = minStrength - critterGetStat(attacker, STAT_STRENGTH);
         if (attacker == gDude && perkGetRank(gDude, PERK_WEAPON_HANDLING) != 0) {
-            minStrengthMod -= 3;
+            minStrengthMod -= gCombatSettings.weaponHandlingBonus;
         }
 
         if (minStrengthMod > 0) {
-            toHit -= 20 * minStrengthMod;
+            toHit -= gCombatSettings.minStrengthPenalty * minStrengthMod;
         }
 
         if (weaponGetPerk(weapon) == PERK_WEAPON_ACCURATE) {
-            toHit += 20;
+            toHit += gCombatSettings.accurateBonus;
         }
     }
 
@@ -4495,7 +4487,7 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, in
     }
 
     if (defender != nullptr && (defender->flags & OBJECT_MULTIHEX) != 0) {
-        toHit += 15;
+        toHit += gCombatSettings.multihexToHitBonus;
     }
 
     if (attacker == gDude) {
@@ -4509,12 +4501,12 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, in
             lightIntensity = 0;
         }
 
-        if (lightIntensity <= 26214)
-            toHit -= 40;
-        else if (lightIntensity <= 39321)
-            toHit -= 25;
-        else if (lightIntensity <= 52428)
-            toHit -= 10;
+        if (lightIntensity <= gCombatSettings.lightThreshold[0])
+            toHit += gCombatSettings.lightPenalty[0];
+        else if (lightIntensity <= gCombatSettings.lightThreshold[1])
+            toHit += gCombatSettings.lightPenalty[1];
+        else if (lightIntensity <= gCombatSettings.lightThreshold[2])
+            toHit += gCombatSettings.lightPenalty[2];
     }
 
     if (_gcsd != nullptr) {
@@ -4522,27 +4514,27 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, in
     }
 
     if ((attacker->data.critter.combat.results & DAM_BLIND) != 0) {
-        toHit -= 25;
+        toHit += gCombatSettings.blindToHitPenalty;
     }
 
     if (targetIsCritter && defender != nullptr && (defender->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_KNOCKED_DOWN)) != 0) {
-        toHit += 40;
+        toHit += gCombatSettings.knockedToHitBonus;
     }
 
     if (attacker->data.critter.combat.team != gDude->data.critter.combat.team) {
         switch (settings.preferences.combat_difficulty) {
         case 0:
-            toHit -= 20;
+            toHit += gCombatSettings.difficultyToHitEasy;
             break;
         case 2:
-            toHit += 20;
+            toHit += gCombatSettings.difficultyToHitHard;
             break;
         }
     }
 
     int toHitUncapped = toHit;
-    if (toHit > 95) {
-        toHit = 95;
+    if (toHit > gCombatSettings.toHitCap) {
+        toHit = gCombatSettings.toHitCap;
     }
 
     if (toHit < -100) {
@@ -4586,23 +4578,23 @@ static void attackComputeDamage(Attack* attack, int numRounds, int baseDamageMul
     int damageResistance = critterGetStat(critter, STAT_DAMAGE_RESISTANCE + damageType);
 
     if ((*flagsPtr & DAM_BYPASS) != 0 && damageType != DAMAGE_TYPE_EMP) {
-        damageThreshold = 20 * damageThreshold / 100;
-        damageResistance = 20 * damageResistance / 100;
+        damageThreshold = gCombatSettings.bypassThresholdPercent * damageThreshold / 100;
+        damageResistance = gCombatSettings.bypassDrPercent * damageResistance / 100;
     } else {
         // SFALL
         if (weaponGetPerk(attack->weapon) == PERK_WEAPON_PENETRATE
             || unarmedIsPenetrating(attack->hitMode)) {
-            damageThreshold = 20 * damageThreshold / 100;
+            damageThreshold = gCombatSettings.penetrateThresholdPercent * damageThreshold / 100;
         }
 
         if (attack->attacker == gDude && traitIsSelected(TRAIT_FINESSE)) {
-            damageResistance += 30;
+            damageResistance += gCombatSettings.finesseDrBonus;
         }
     }
 
     int damageBonus;
     if (attack->attacker == gDude && weaponGetAttackTypeForHitMode(attack->weapon, attack->hitMode) == ATTACK_TYPE_RANGED) {
-        damageBonus = 2 * perkGetRank(gDude, PERK_BONUS_RANGED_DAMAGE);
+        damageBonus = gCombatSettings.bonusRangedDamagePerRank * perkGetRank(gDude, PERK_BONUS_RANGED_DAMAGE);
     } else {
         damageBonus = 0;
     }
@@ -4611,10 +4603,10 @@ static void attackComputeDamage(Attack* attack, int numRounds, int baseDamageMul
     if (attack->attacker->data.critter.combat.team != gDude->data.critter.combat.team) {
         switch (settings.preferences.combat_difficulty) {
         case COMBAT_DIFFICULTY_EASY:
-            difficultyDamagePercent = 75;
+            difficultyDamagePercent = gCombatSettings.difficultyDamageEasy;
             break;
         case COMBAT_DIFFICULTY_HARD:
-            difficultyDamagePercent = 125;
+            difficultyDamagePercent = gCombatSettings.difficultyDamageHard;
             break;
         }
     }
@@ -4657,7 +4649,7 @@ static void attackComputeDamage(Attack* attack, int numRounds, int baseDamageMul
             }
 
             // TODO: Why we're halving it?
-            damage /= 2;
+            damage /= gCombatSettings.damageDivisor;
 
             damage *= difficultyDamagePercent;
             damage /= 100;
@@ -4678,13 +4670,13 @@ static void attackComputeDamage(Attack* attack, int numRounds, int baseDamageMul
         if (perkGetRank(attack->attacker, PERK_LIVING_ANATOMY) != 0) {
             int kt = critterGetKillType(attack->defender);
             if (kt != KILL_TYPE_ROBOT && kt != KILL_TYPE_ALIEN) {
-                *damagePtr += 5;
+                *damagePtr += gCombatSettings.livingAnatomyBonus;
             }
         }
 
         if (perkGetRank(attack->attacker, PERK_PYROMANIAC) != 0) {
             if (weaponGetDamageType(attack->attacker, attack->weapon) == DAMAGE_TYPE_FIRE) {
-                *damagePtr += 5;
+                *damagePtr += gCombatSettings.pyromaniacBonus;
             }
         }
     }
@@ -4700,19 +4692,21 @@ static void attackComputeDamage(Attack* attack, int numRounds, int baseDamageMul
             if (perkGetRank(critter, PERK_STONEWALL) != 0) {
                 int chance = randomBetween(0, 100);
                 hasStonewall = true;
-                if (chance < 50) {
+                if (chance < gCombatSettings.stonewallChance) {
                     shouldKnockback = false;
                 }
             }
         }
 
         if (shouldKnockback) {
-            int knockbackDistanceDivisor = weaponGetPerk(attack->weapon) == PERK_WEAPON_KNOCKBACK ? 5 : 10;
+            int knockbackDistanceDivisor = weaponGetPerk(attack->weapon) == PERK_WEAPON_KNOCKBACK
+                ? gCombatSettings.knockbackDivisorPerk
+                : gCombatSettings.knockbackDivisorDefault;
 
             *knockbackDistancePtr = *damagePtr / knockbackDistanceDivisor;
 
             if (hasStonewall) {
-                *knockbackDistancePtr /= 2;
+                *knockbackDistancePtr /= gCombatSettings.stonewallDivisor;
             }
         }
     }
@@ -6346,34 +6340,11 @@ void criticalsResetValue(int killType, int hitLocation, int effect, int dataMemb
     }
 }
 
-static void burstModInit()
-{
-    gBurstModEnabled = settings.mod_settings.burst_mod_enabled;
-
-    gBurstModCenterMultiplier = settings.mod_settings.burst_mod_center_multiplier;
-    gBurstModCenterDivisor = settings.mod_settings.burst_mod_center_divisor;
-    if (gBurstModCenterDivisor < 1) {
-        gBurstModCenterDivisor = 1;
-    }
-    if (gBurstModCenterMultiplier > gBurstModCenterDivisor) {
-        gBurstModCenterMultiplier = gBurstModCenterDivisor;
-    }
-
-    gBurstModTargetMultiplier = settings.mod_settings.burst_mod_target_multiplier;
-    gBurstModTargetDivisor = settings.mod_settings.burst_mod_target_divisor;
-    if (gBurstModTargetDivisor < 1) {
-        gBurstModTargetDivisor = 1;
-    }
-    if (gBurstModTargetMultiplier > gBurstModTargetDivisor) {
-        gBurstModTargetMultiplier = gBurstModTargetDivisor;
-    }
-}
-
 static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* leftRoundsPtr, int* rightRoundsPtr)
 {
-    int totalRoundsMultiplied = totalRounds * gBurstModCenterMultiplier;
-    int centerRounds = totalRoundsMultiplied / gBurstModCenterDivisor;
-    if ((totalRoundsMultiplied % gBurstModCenterDivisor) != 0) {
+    int totalRoundsMultiplied = totalRounds * gCombatSettings.burstModCenterMultiplier;
+    int centerRounds = totalRoundsMultiplied / gCombatSettings.burstModCenterDivisor;
+    if ((totalRoundsMultiplied % gCombatSettings.burstModCenterDivisor) != 0) {
         centerRounds++;
     }
 
@@ -6386,9 +6357,9 @@ static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* lef
     *leftRoundsPtr = leftRounds;
     *rightRoundsPtr = totalRounds - centerRounds - leftRounds;
 
-    int centerRoundsMultiplied = centerRounds * gBurstModTargetMultiplier;
-    int mainTargetRounds = centerRoundsMultiplied / gBurstModTargetDivisor;
-    if ((centerRoundsMultiplied % gBurstModTargetDivisor) != 0) {
+    int centerRoundsMultiplied = centerRounds * gCombatSettings.burstModTargetMultiplier;
+    int mainTargetRounds = centerRoundsMultiplied / gCombatSettings.burstModTargetDivisor;
+    if ((centerRoundsMultiplied % gCombatSettings.burstModTargetDivisor) != 0) {
         mainTargetRounds++;
     }
 
@@ -6695,7 +6666,7 @@ static int unarmedGetHitModeInRange(int firstHitMode, int lastHitMode, bool isSe
 
 static void damageModInit()
 {
-    gDamageCalculationType = settings.mod_settings.damage_mod_formula;
+    gDamageCalculationType = gCombatSettings.damageModFormula;
 }
 
 bool damageModGetBonusHthDamageFix()
@@ -6786,7 +6757,7 @@ static void damageModCalculateGlovz(DamageCalculationContext* context)
         if (gDamageCalculationType == DAMAGE_CALCULATION_TYPE_GLOVZ_WITH_DAMAGE_MULTIPLIER_TWEAK) {
             damage += damageModGlovzDivRound(damage * context->baseDamageMult * 25, 100);
         } else {
-            damage += damage * context->baseDamageMult / 2;
+            damage += damage * context->baseDamageMult / gCombatSettings.damageDivisor;
         }
 
         if (damage > 0) {
@@ -6855,7 +6826,7 @@ static void damageModCalculateYaam(DamageCalculationContext* context)
             damage /= damageDivisor;
         }
 
-        damage /= 2;
+        damage /= gCombatSettings.damageDivisor;
         damage *= context->difficultyDamagePercent;
         damage /= 100;
 
@@ -6886,7 +6857,7 @@ void combat_set_hit_location_penalty(int hit_location, int penalty)
 void combat_reset_hit_location_penalty()
 {
     for (int hit_location = 0; hit_location < HIT_LOCATION_COUNT; hit_location++) {
-        hit_location_penalty[hit_location] = hit_location_penalty_default[hit_location];
+        hit_location_penalty[hit_location] = gCombatSettings.hitLocationPenalty[hit_location];
     }
 }
 
