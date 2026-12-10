@@ -149,9 +149,22 @@ static ElevatorData* elevatorDataAdd(int id, int legacyId, const char* name)
     return elevator;
 }
 
-static int elevatorWindowInit(int elevator);
+static ElevatorData* elevatorDataFind(int id)
+{
+    int index;
+
+    for (index = 0; index < gElevatorDataCount; index++) {
+        if (gElevatorData[index].id == id) {
+            return &(gElevatorData[index]);
+        }
+    }
+
+    return nullptr;
+}
+
+static int elevatorWindowInit(ElevatorData* elevator);
 static void elevatorWindowFree();
-static int elevatorGetLevelFromKeyCode(int elevator, int keyCode);
+static int elevatorGetLevelFromKeyCode(ElevatorData* elevator, int keyCode);
 
 // 0x43E950
 static const int gElevatorFrmIds[ELEVATOR_FRM_COUNT] = {
@@ -612,27 +625,34 @@ static FrmImage _elevatorPanelFrmImage;
 // 0x43EF5C
 int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tilePtr)
 {
-    if (elevator < 0 || elevator >= ELEVATORS_MAX) {
+    ElevatorData* elevatorData = elevatorDataFind(elevator);
+
+    if (elevatorData == nullptr
+        || elevatorData->levelCount < 2
+        || elevatorData->levelCount > ELEVATOR_LEVEL_MAX) {
         return -1;
     }
 
     // SFALL
-    if (elevatorWindowInit(elevator) == -1) {
+    if (elevatorWindowInit(elevatorData) == -1) {
         return -1;
     }
 
-    const ElevatorDescription* elevatorDescription = gElevatorDescriptions[elevator];
     touch_set_touchscreen_mode(true);
 
     int index;
-    for (index = 0; index < ELEVATOR_LEVEL_MAX; index++) {
-        if (elevatorDescription[index].map == *mapPtr) {
+    for (index = 0; index < elevatorData->levelCount; index++) {
+        if (elevatorData->levels[index].map == *mapPtr) {
             break;
         }
     }
 
-    if (index < ELEVATOR_LEVEL_MAX) {
-        if (elevatorDescription[*elevationPtr + index].tile != -1) {
+    if (index < elevatorData->levelCount) {
+        int currentLevelIndex = *elevationPtr + index;
+
+        if (currentLevelIndex >= 0
+            && currentLevelIndex < elevatorData->levelCount
+            && elevatorData->levels[currentLevelIndex].tile != -1) {
             *elevationPtr += index;
         }
     }
@@ -665,7 +685,8 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
     debugPrint("\n the start elev level %d\n", *elevationPtr);
 
     int gaugeSliceSize = (_elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth() * _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight()) / 13;
-    float gaugeUnitsPerLevel = 12.0f / (float)(gElevatorLevels[elevator] - 1);
+    float gaugeUnitsPerLevel = 12.0f / (float)(elevatorData->levelCount - 1);
+
     blitBufferToBuffer(
         _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getData() + gaugeSliceSize * (int)((float)(*elevationPtr) * gaugeUnitsPerLevel),
         _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
@@ -673,14 +694,17 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
         _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
         gElevatorWindowBuffer + _elevatorBackgroundFrmImage.getWidth() * 41 + 121,
         _elevatorBackgroundFrmImage.getWidth());
+
     windowRefresh(gElevatorWindow);
 
     bool done = false;
     int keyCode;
+
     while (!done) {
         sharedFpsLimiter.mark();
 
         keyCode = inputGetInput();
+
         if (keyCode == KEY_ESCAPE) {
             done = true;
         }
@@ -690,7 +714,8 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
         }
 
         if (keyCode > 0 && keyCode < 500) {
-            int level = elevatorGetLevelFromKeyCode(elevator, keyCode);
+            int level = elevatorGetLevelFromKeyCode(elevatorData, keyCode);
+
             if (level != 0) {
                 keyCode = 500 + level - 1;
                 done = true;
@@ -705,7 +730,7 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
         keyCode -= 500;
 
         if (*elevationPtr != keyCode) {
-            float levelStep = (float)(gElevatorLevels[elevator] - 1) / 12.0f;
+            float levelStep = (float)(elevatorData->levelCount - 1) / 12.0f;
 
             unsigned int delay = (unsigned int)(levelStep * 276.92307);
 
@@ -714,19 +739,22 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
             }
 
             int numberOfLevelsTravelled = keyCode - *elevationPtr;
+
             if (numberOfLevelsTravelled < 0) {
                 numberOfLevelsTravelled = -numberOfLevelsTravelled;
             }
 
-            soundPlayFile(gElevatorSoundEffects[gElevatorLevels[elevator] - 2][numberOfLevelsTravelled]);
+            soundPlayFile(gElevatorSoundEffects[elevatorData->levelCount - 2][numberOfLevelsTravelled]);
 
             float targetGaugePosition = (float)keyCode * gaugeUnitsPerLevel;
             float currentGaugePosition = (float)(*elevationPtr) * gaugeUnitsPerLevel;
+
             do {
                 sharedFpsLimiter.mark();
 
                 unsigned int tick = getTicks();
                 currentGaugePosition += levelStep;
+
                 blitBufferToBuffer(
                     _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getData() + gaugeSliceSize * (int)currentGaugePosition,
                     _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
@@ -741,7 +769,8 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
 
                 renderPresent();
                 sharedFpsLimiter.throttle();
-            } while ((levelStep <= 0.0 || currentGaugePosition < targetGaugePosition) && (levelStep > 0.0 || currentGaugePosition > targetGaugePosition));
+            } while ((levelStep <= 0.0 || currentGaugePosition < targetGaugePosition)
+                && (levelStep > 0.0 || currentGaugePosition > targetGaugePosition));
 
             inputPauseForTocks(200);
         }
@@ -751,7 +780,8 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
     touch_set_touchscreen_mode(false);
 
     if (keyCode != KEY_ESCAPE) {
-        const ElevatorDescription* description = &(elevatorDescription[keyCode]);
+        ElevatorLevelData* description = &(elevatorData->levels[keyCode]);
+
         *mapPtr = description->map;
         *elevationPtr = description->elevation;
         *tilePtr = description->tile;
@@ -767,8 +797,9 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
     return 0;
 }
 
+
 // 0x43F324
-static int elevatorWindowInit(int elevator)
+static int elevatorWindowInit(ElevatorData* elevatorData)
 {
     gElevatorWindowIsoWasEnabled = isoDisable();
     colorCycleDisable();
@@ -801,13 +832,12 @@ static int elevatorWindowInit(int elevator)
         return -1;
     }
 
-    const ElevatorBackground* elevatorBackground = &(gElevatorBackgrounds[elevator]);
     bool backgroundsLoaded = true;
 
-    int backgroundFid = buildFid(OBJ_TYPE_INTERFACE, elevatorBackground->backgroundFrmId, 0, 0, 0);
+    int backgroundFid = buildFid(OBJ_TYPE_INTERFACE, elevatorData->backgroundFrmId, 0, 0, 0);
     if (_elevatorBackgroundFrmImage.lock(backgroundFid)) {
-        if (elevatorBackground->panelFrmId != -1) {
-            int panelFid = buildFid(OBJ_TYPE_INTERFACE, elevatorBackground->panelFrmId, 0, 0, 0);
+        if (elevatorData->panelFrmId != -1) {
+            int panelFid = buildFid(OBJ_TYPE_INTERFACE, elevatorData->panelFrmId, 0, 0, 0);
             if (!_elevatorPanelFrmImage.lock(panelFid)) {
                 backgroundsLoaded = false;
             }
@@ -872,7 +902,7 @@ static int elevatorWindowInit(int elevator)
     }
 
     int y = 40;
-    for (int level = 0; level < gElevatorLevels[elevator]; level++) {
+    for (int level = 0; level < elevatorData->levelCount; level++) {
         int btn = buttonCreate(gElevatorWindow,
             13,
             y,
@@ -919,19 +949,22 @@ static void elevatorWindowFree()
 }
 
 // 0x43F73C
-static int elevatorGetLevelFromKeyCode(int elevator, int keyCode)
+static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode)
 {
-    for (int index = 0; index < ELEVATOR_LEVEL_MAX; index++) {
-        char c = gElevatorLevelLabels[elevator][index];
+    int index;
+
+    for (index = 0; index < elevatorData->levelCount; index++) {
+        char c = elevatorData->levels[index].label;
+
         if (c == '\0') {
             break;
         }
 
-        // consider use std toupper instead of & 0xFF
         if (c == (char)(keyCode & 0xFF)) {
             return index + 1;
         }
     }
+
     return 0;
 }
 
