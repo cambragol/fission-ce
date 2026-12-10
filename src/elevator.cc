@@ -162,6 +162,124 @@ static ElevatorData* elevatorDataFind(int id)
     return nullptr;
 }
 
+// Load elevator definitions from a shared definition file.
+// Existing IDs are updated; new IDs are added to the registry.
+static int elevatorsLoadDefinitionFile(const char* filename)
+{
+    Config config;
+
+    if (!configInit(&config)) {
+        return -1;
+    }
+
+    if (!configRead(&config, filename, true)) {
+        configFree(&config);
+        debugPrint("\nelevatorsLoadDefinitionFile: Could not read %s", filename);
+        return 0;
+    }
+
+    int loadedCount = 0;
+
+    // Elevator sections are numbered sequentially, starting at zero.
+    for (int elevatorIndex = 0; elevatorIndex < 10000; elevatorIndex++) {
+        char section[40];
+        snprintf(section, sizeof(section), "Elevator %d", elevatorIndex);
+
+        char* name;
+        if (!configGetString(&config, section, "name", &name)) {
+            break;
+        }
+
+        ElevatorData loaded;
+        memset(&loaded, 0, sizeof(loaded));
+
+        loaded.id = elevatorIndex;
+        loaded.legacyId = -1;
+
+        strncpy(loaded.name, name, sizeof(loaded.name) - 1);
+        loaded.name[sizeof(loaded.name) - 1] = '\0';
+
+        if (!configGetInt(&config, section, "background_frm", &loaded.backgroundFrmId)
+            || !configGetInt(&config, section, "panel_frm", &loaded.panelFrmId)
+            || !configGetInt(&config, section, "level_count", &loaded.levelCount)) {
+            debugPrint("\nelevatorsLoadDefinitionFile: Incomplete definition for elevator %d", elevatorIndex);
+            continue;
+        }
+
+        if (loaded.levelCount < 1 || loaded.levelCount > ELEVATOR_LEVEL_MAX) {
+            debugPrint("\nelevatorsLoadDefinitionFile: Invalid floor count for elevator %d", elevatorIndex);
+            continue;
+        }
+
+        bool valid = true;
+
+        for (int level = 0; level < loaded.levelCount; level++) {
+            char key[32];
+            char* mapName;
+            int label;
+
+            snprintf(key, sizeof(key), "map_%d", level + 1);
+            if (!configGetString(&config, section, key, &mapName)) {
+                valid = false;
+                break;
+            }
+
+            loaded.levels[level].map = wmMapFindIndexByLookupName(mapName);
+            if (loaded.levels[level].map == -1) {
+                debugPrint("\nelevatorsLoadDefinitionFile: Unknown map '%s' in elevator %d", mapName, elevatorIndex);
+                valid = false;
+                break;
+            }
+
+            snprintf(key, sizeof(key), "elevation_%d", level + 1);
+            if (!configGetInt(&config, section, key, &loaded.levels[level].elevation)) {
+                valid = false;
+                break;
+            }
+
+            snprintf(key, sizeof(key), "tile_%d", level + 1);
+            if (!configGetInt(&config, section, key, &loaded.levels[level].tile)) {
+                valid = false;
+                break;
+            }
+
+            snprintf(key, sizeof(key), "label_%d", level + 1);
+            if (!configGetInt(&config, section, key, &label)) {
+                valid = false;
+                break;
+            }
+
+            loaded.levels[level].label = (char)label;
+        }
+
+        if (!valid) {
+            debugPrint("\nelevatorsLoadDefinitionFile: Invalid floor data for elevator %d", elevatorIndex);
+            continue;
+        }
+
+        ElevatorData* elevator = elevatorDataFind(elevatorIndex);
+
+        if (elevator == nullptr) {
+            elevator = elevatorDataAdd(elevatorIndex, -1, loaded.name);
+        }
+
+        if (elevator == nullptr) {
+            configFree(&config);
+            debugPrint("\nelevatorsLoadDefinitionFile: Could not add elevator %d", elevatorIndex);
+            return -1;
+        }
+
+        *elevator = loaded;
+        loadedCount++;
+    }
+
+    configFree(&config);
+
+    debugPrint("\nelevatorsLoadDefinitionFile: Loaded %d elevators from %s", loadedCount, filename);
+
+    return loadedCount;
+}
+
 static int elevatorWindowInit(ElevatorData* elevator);
 static void elevatorWindowFree();
 static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode);
@@ -1104,6 +1222,15 @@ void elevatorsInit()
             configFree(&elevatorsConfig);
         }
     }
+    const char* definitionFile;
+
+    if (IS_FALLOUT_1()) {
+        definitionFile = GAME_DATA_PATH("elevators_f1.txt");
+    } else {
+        definitionFile = GAME_DATA_PATH("elevators.txt");
+    }
+
+    elevatorsLoadDefinitionFile(definitionFile);
 }
 
 
