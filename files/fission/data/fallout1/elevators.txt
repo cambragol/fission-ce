@@ -1,0 +1,290 @@
+; Built-in elevator definitions for Fallout 1.
+;
+; Each elevator keeps its original numeric LegacyId so existing scripts
+; continue to request the same built-in elevator number.
+;
+; Map values must exactly match lookup_name in this game's MAPS.TXT.
+; The current elevator display supports up to four floors per elevator.
+; The number of elevators is not limited by the old fixed 50-entry array.
+;
+; Optional VisualSource=<section> may share display settings only:
+; background, panel, floor count, and labels. Destinations are never copied.
+
+[00]
+LegacyId=0
+Name=Brotherhood of Steel Main
+BackgroundFrm=143
+PanelFrm=-1
+LevelCount=4
+Level1Label=1
+Level1Map=BROHD12
+Level1Elevation=0
+Level1Tile=18940
+Level2Label=2
+Level2Map=BROHD12
+Level2Elevation=1
+Level2Tile=18936
+Level3Label=3
+Level3Map=BROHD34
+Level3Elevation=0
+Level3Tile=21340
+Level4Label=4
+Level4Map=BROHD34
+Level4Elevation=1
+Level4Tile=21340
+
+
+[01]
+LegacyId=1
+Name=Brotherhood of Steel Surface
+BackgroundFrm=143
+PanelFrm=150
+LevelCount=2
+Level1Label=G
+Level1Map=BROHDENT
+Level1Elevation=0
+Level1Tile=20502
+Level2Label=1
+Level2Map=BROHD12
+Level2Elevation=0
+Level2Tile=14912
+Level3Map=Desert Encounter 1
+Level3Elevation=0
+Level3Tile=-1
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[02]
+LegacyId=2
+Name=Master Upper
+BackgroundFrm=144
+PanelFrm=-1
+LevelCount=3
+Level1Label=1
+Level1Map=MSTRLR12
+Level1Elevation=0
+Level1Tile=12498
+Level2Label=2
+Level2Map=MSTRLR12
+Level2Elevation=1
+Level2Tile=20094
+Level3Label=3
+Level3Map=MSTRLR34
+Level3Elevation=0
+Level3Tile=17312
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[03]
+LegacyId=3
+Name=Master Lower
+BackgroundFrm=144
+PanelFrm=145
+LevelCount=2
+Level1Label=3
+Level1Map=MSTRLR34
+Level1Elevation=0
+Level1Tile=16140
+Level2Label=4
+Level2Map=MSTRLR34
+Level2Elevation=1
+Level2Tile=16140
+Level3Map=Desert Encounter 1
+Level3Elevation=0
+Level3Tile=-1
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[04]
+LegacyId=4
+Name=Military Base Upper
+BackgroundFrm=146
+PanelFrm=-1
+LevelCount=3
+Level1Label=1
+Level1Map=MBSTRG12
+Level1Elevation=0
+Level1Tile=14920
+Level2Label=2
+Level2Map=MBSTRG12
+Level2Elevation=1
+Level2Tile=14920
+Level3Label=3
+Level3Map=MBVATS12
+Level3Elevation=0
+Level3Tile=12944
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[05]
+LegacyId=5
+Name=Military Base Lower
+BackgroundFrm=146
+PanelFrm=147
+LevelCount=2
+Level1Label=3
+Level1Map=MBVATS12
+Level1Elevation=0
+Level1Tile=24520
+Level2Label=4
+Level2Map=MBVATS12
+Level2Elevation=1
+Level2Tile=24520
+Level3Map=Desert Encounter 1
+Level3Elevation=0
+Level3Tile=-1
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[06]
+LegacyId=6
+Name=Glow Upper
+BackgroundFrm=146
+PanelFrm=-1
+LevelCount=3
+Level1Label=1
+Level1Map=GLOW1
+Level1Elevation=0
+Level1Tile=22526
+Level2Label=2
+Level2Map=GLOW1
+Level2Elevation=1
+Level2Tile=22526
+Level3Label=3
+Level3Map=GLOW1
+Level3Elevation=2
+Level3Tile=22526
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[07]
+LegacyId=7
+Name=Glow Lower
+BackgroundFrm=146
+PanelFrm=151
+LevelCount=3
+Level1Label=3
+Level1Map=GLOW1
+Level1Elevation=2
+Level1Tile=14086
+Level2Label=4
+Level2Map=GLOW2
+Level2Elevation=0
+Level2Tile=14086
+Level3Label=6
+Level3Map=GLOW2
+Level3Elevation=2
+Level3Tile=14086
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+GaugeAdjust1Map=GLOW1
+GaugeAdjust1Amount=-2
+GaugeAdjust1RestoreOnCancel=2
+
+
+[08]
+LegacyId=8
+Name=Vault 13
+BackgroundFrm=148
+PanelFrm=-1
+LevelCount=3
+Level1Label=1
+Level1Map=VAULT13
+Level1Elevation=0
+Level1Tile=14104
+Level2Label=2
+Level2Map=VAULT13
+Level2Elevation=1
+Level2Tile=22504
+Level3Label=3
+Level3Map=VAULT13
+Level3Elevation=2
+Level3Tile=17312
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[09]
+LegacyId=9
+Name=Necropolis
+BackgroundFrm=148
+PanelFrm=-1
+LevelCount=3
+Level1Label=1
+Level1Map=VAULTNEC
+Level1Elevation=0
+Level1Tile=13704
+Level2Label=2
+Level2Map=VAULTNEC
+Level2Elevation=1
+Level2Tile=23302
+Level3Label=3
+Level3Map=VAULTNEC
+Level3Elevation=2
+Level3Tile=17308
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+; The F1 source names these last two legacy slots Sierra 1 and Sierra 2.
+; Their destination maps are preserved exactly from the original tables:
+; VAULTNEC for Sierra 1 and GLOW2 for Sierra 2.
+
+[10]
+LegacyId=10
+Name=Sierra 1
+BackgroundFrm=148
+PanelFrm=-1
+LevelCount=3
+Level1Label=1
+Level1Map=VAULTNEC
+Level1Elevation=0
+Level1Tile=13704
+Level2Label=2
+Level2Map=VAULTNEC
+Level2Elevation=1
+Level2Tile=23302
+Level3Label=3
+Level3Map=VAULTNEC
+Level3Elevation=2
+Level3Tile=17308
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1
+
+
+[11]
+LegacyId=11
+Name=Sierra 2
+BackgroundFrm=146
+PanelFrm=152
+LevelCount=3
+Level1Label=4
+Level1Map=GLOW2
+Level1Elevation=0
+Level1Tile=14130
+Level2Label=5
+Level2Map=GLOW2
+Level2Elevation=1
+Level2Tile=14130
+Level3Label=6
+Level3Map=GLOW2
+Level3Elevation=2
+Level3Tile=14130
+Level4Map=Desert Encounter 1
+Level4Elevation=0
+Level4Tile=-1

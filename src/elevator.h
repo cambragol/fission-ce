@@ -34,6 +34,7 @@ typedef enum Elevator {
 int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tilePtr);
 
 void elevatorsInit();
+void elevatorsLoadDefinitions();
 
 } // namespace fallout
 

@@ -22,6 +22,7 @@
 #include "memory.h"
 #include "mod_config.h"
 #include "pipboy.h"
+#include "proto.h"
 #include "scripts.h"
 #include "settings.h"
 #include "svga.h"
@@ -370,6 +371,42 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
     configFree(&config);
 
     return loadedCount;
+}
+
+static void elevatorsLoadModFiles()
+{
+    // Load elevator definitions in the same order as the active mods.
+    for (int i = 0; i < gLoadedModsCount; i++) {
+        const ModInfo* mod = &gLoadedMods[i];
+
+        // Disabled mods should be ignored.
+        if (!mod->enabled) {
+            continue;
+        }
+
+        // Use the internal mod name for its configuration filename.
+        const char* modName = mod->name;
+
+        if (modName[0] == '\0') {
+            modName = mod->datName;
+        }
+
+        if (modName[0] == '\0') {
+            continue;
+        }
+
+        // Chekc for this mod's elevator definitions.
+        char filename[COMPAT_MAX_PATH];
+
+        snprintf(filename, sizeof(filename),
+            "data%celevators_%s.cfg",
+            DIR_SEPARATOR,
+            modName);
+
+        if (elevatorsLoadDefinitionFile(filename, modName) == -1) {
+            break;
+        }
+    }
 }
 
 static int elevatorWindowInit(ElevatorData* elevator);
@@ -1198,8 +1235,6 @@ static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode)
     return 0;
 }
 
-
-
 static void elevatorsInitFallout1()
 {
     for (int index = 0; index < 12; index++) {
@@ -1231,21 +1266,24 @@ static void elevatorsInitFallout1()
 
 void elevatorsInit()
 {
-    // Build the registry before applying any configuration overrides.
+    // Build the fallback registry before applying configuration overrides.
     if (elevatorsBuildRegistryFromLegacyTables() == -1) {
         return;
     }
 
-    // Start with the appropriate game's built-in elevator definitions.
+    // Fallout 1 has its own original elevator definitions.
     if (IS_FALLOUT_1()) {
         elevatorsInitFallout1();
     }
+}
 
+void elevatorsLoadDefinitions()
+{
     // Load the game's main elevator definitions.
     const char* definitionFile;
 
     if (IS_FALLOUT_1()) {
-        definitionFile = GAME_DATA_PATH("elevators_f1.txt");
+        definitionFile = GAME_DATA_PATH("fallout1/elevators.txt");
     } else {
         definitionFile = GAME_DATA_PATH("elevators.txt");
     }
@@ -1337,6 +1375,9 @@ void elevatorsInit()
             configFree(&elevatorsConfig);
         }
     }
+
+    // Load additional elevators and overrides supplied by mods.
+    elevatorsLoadModFiles();
 }
 
 } // namespace fallout
