@@ -27,8 +27,10 @@
 #include "settings.h"
 #include "svga.h"
 #include "touch.h"
+#include "tile.h"
 #include "window_manager.h"
 #include "worldmap.h"
+#include "object.h"
 
 namespace fallout {
 
@@ -38,6 +40,70 @@ namespace fallout {
 // Max number of elevators that can be loaded from elevators.ini. This limit is
 // emposed by Sfall.
 #define ELEVATORS_MAX 50
+
+// Distance within which a stub and elevator art become associated as a scripted elevator
+#define AUTOMATIC_ELEVATOR_STUB_DISTANCE 7
+
+// Maximum number of elevator objects tracked on one elevation.
+#define AUTOMATIC_ELEVATOR_CANDIDATE_MAX 64
+
+// Maximum distance between elevator positions to be considered part of the same 'shaft'.
+#define AUTOMATIC_ELEVATOR_STACK_DISTANCE 15
+
+#define AUTOMATIC_ELEVATOR_DEFINITION_MAX 32
+#define AUTOMATIC_ELEVATOR_APPEARANCE_COUNT 3
+#define AUTOMATIC_ELEVATOR_DEFAULT_BACKGROUND_FRM 148
+
+typedef struct AutomaticElevatorAppearance {
+    char artworkName[FILENAME_LENGTH];
+    int backgroundFrmId[AUTOMATIC_ELEVATOR_APPEARANCE_COUNT];
+    int panelFrmId[AUTOMATIC_ELEVATOR_APPEARANCE_COUNT];
+} AutomaticElevatorAppearance;
+
+static AutomaticElevatorAppearance
+    gAutomaticElevatorAppearances[AUTOMATIC_ELEVATOR_DEFINITION_MAX];
+
+static int gAutomaticElevatorAppearanceCount = 0;
+
+static AutomaticElevatorAppearance* elevatorAutomaticAppearanceGet(
+    const char* artworkName,
+    bool create)
+{
+    if (artworkName == nullptr || artworkName[0] == '\0') {
+        return nullptr;
+    }
+
+    for (int i = 0; i < gAutomaticElevatorAppearanceCount; i++) {
+        if (strcmp(
+                gAutomaticElevatorAppearances[i].artworkName,
+                artworkName) == 0) {
+            return &gAutomaticElevatorAppearances[i];
+        }
+    }
+
+    if (!create
+        || gAutomaticElevatorAppearanceCount
+            >= AUTOMATIC_ELEVATOR_DEFINITION_MAX
+        || strlen(artworkName) >= FILENAME_LENGTH) {
+        return nullptr;
+    }
+
+    AutomaticElevatorAppearance* appearance =
+        &gAutomaticElevatorAppearances[gAutomaticElevatorAppearanceCount];
+
+    memset(appearance, 0, sizeof(*appearance));
+
+    strcpy(appearance->artworkName, artworkName);
+
+    for (int i = 0; i < AUTOMATIC_ELEVATOR_APPEARANCE_COUNT; i++) {
+        appearance->backgroundFrmId[i] = -1;
+        appearance->panelFrmId[i] = -1;
+    }
+
+    gAutomaticElevatorAppearanceCount++;
+
+    return appearance;
+}
 
 typedef enum ElevatorFrm {
     ELEVATOR_FRM_BUTTON_DOWN,
@@ -190,6 +256,33 @@ static int elevatorGenerateModId(const char* modName, const char* section)
     return (int)(0x40000000u | (hash & 0x3FFFFFFFu));
 }
 
+static bool elevatorAutomaticArtIdIsValid(int artId)
+{
+    if (artId < 0) {
+        return false;
+    }
+
+    // First check that the ID exists in the interface artwork list.
+    char fileName[FILENAME_LENGTH];
+
+    if (artCopyFileName(OBJ_TYPE_INTERFACE, artId, fileName) != 0) {
+        return false;
+    }
+
+    // Then check that the actaul artwork can be loaded.
+    FrmImage testImage;
+
+    int fid = buildFid(OBJ_TYPE_INTERFACE, artId, 0, 0, 0);
+
+    if (!testImage.lock(fid)) {
+        return false;
+    }
+
+    testImage.unlock();
+
+    return true;
+}
+
 static int elevatorsLoadDefinitionFile(const char* filename, const char* modName)
 {
     Config config;
@@ -208,6 +301,9 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
         gElevatorDefaultGaugeAdjustMinElevation = 0;
         gElevatorDefaultGaugeAdjustAmount = 0;
         gElevatorHasDefaultGaugeAdjust = false;
+
+        // Start with a clean automatic elevator appearance registry.
+        gAutomaticElevatorAppearanceCount = 0;
     }
 
     // A mod can also override the shared Fallout 2 gauge adjustment.
@@ -228,7 +324,57 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
             continue;
         }
 
-        // Elevator sections use numeric names such as [00],[01],[02] etc.
+        // Automatic elevator sections are identified by their scenery artwork. Change?
+        const char automaticPrefix[] = "AutomaticElevator:";
+
+        if (strncmp(section, automaticPrefix,
+                sizeof(automaticPrefix) - 1) == 0) {
+
+            const char* artworkName = section + sizeof(automaticPrefix) - 1;
+
+            AutomaticElevatorAppearance* appearance =
+                elevatorAutomaticAppearanceGet(artworkName, true);
+
+            if (appearance == nullptr) {
+                continue;
+            }
+
+            // Each button count has its own background and panel artwork.
+            for (int buttons = 2; buttons <= 4; buttons++) {
+                int index = buttons - 2;
+                int value;
+                char key[48];
+
+                snprintf(key, sizeof(key),
+                    "BackgroundFrm%dButtons", buttons);
+
+                if (configGetInt(&config, section, key, &value)) {
+                    if (value == -1) {
+                        // Explicitly restore the default background.
+                        appearance->backgroundFrmId[index] = -1;
+                    } else if (elevatorAutomaticArtIdIsValid(value)) {
+                        appearance->backgroundFrmId[index] = value;
+                    }
+                }
+
+                snprintf(key, sizeof(key),
+                    "PanelFrm%dButtons", buttons);
+
+                if (configGetInt(&config, section, key, &value)) {
+                    if (value == -1) {
+                        // Explicitly remove the optional panel.
+                        appearance->panelFrmId[index] = -1;
+                    } else if (elevatorAutomaticArtIdIsValid(value)) {
+                        appearance->panelFrmId[index] = value;
+                    }
+                }
+            }
+
+            loadedCount++;
+            continue;
+        }
+
+        // Existing explicit elevator sections use numeric names.
         if (section[0] < '0' || section[0] > '9') {
             continue;
         }
@@ -251,7 +397,7 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
 
         char* name;
 
-        // LegacyId is optional for new mod elevators. It's an override in this case.
+        // LegacyId should be optional for new mod elevators. It's an override in this case.
         configGetInt(&config, section, "LegacyId", &loaded.legacyId);
 
         if (!configGetString(&config, section, "Name", &name)
@@ -309,14 +455,16 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
 
             snprintf(key, sizeof(key), "Level%dElevation", level + 1);
 
-            if (!configGetInt(&config, section, key, &loaded.levels[level].elevation)) {
+            if (!configGetInt(&config, section, key,
+                    &loaded.levels[level].elevation)) {
                 valid = false;
                 break;
             }
 
             snprintf(key, sizeof(key), "Level%dTile", level + 1);
 
-            if (!configGetInt(&config, section, key, &loaded.levels[level].tile)) {
+            if (!configGetInt(&config, section, key,
+                    &loaded.levels[level].tile)) {
                 valid = false;
                 break;
             }
@@ -872,7 +1020,359 @@ static FrmImage _elevatorFrmImages[ELEVATOR_FRM_COUNT];
 static FrmImage _elevatorBackgroundFrmImage;
 static FrmImage _elevatorPanelFrmImage;
 
-// Presents elevator dialog for player to pick a desired level.
+static int elevatorShowSelection(
+    ElevatorData* elevatorData,
+    int gaugeLevel,
+    int* selectedLevelPtr);
+
+
+static int elevatorDiscoverAutomatic(
+    ElevatorData* elevatorData,
+    const char* artworkName,
+    int clickedTile,
+    int* currentLevelPtr)
+{
+    if (elevatorData == nullptr
+        || artworkName == nullptr
+        || currentLevelPtr == nullptr
+        || gElevation < 0
+        || gElevation >= ELEVATION_COUNT) {
+        return -1;
+    }
+
+    int stubCount[ELEVATION_COUNT] = { 0 };
+    int stubTiles[ELEVATION_COUNT][AUTOMATIC_ELEVATOR_CANDIDATE_MAX];
+
+    int candidateCount[ELEVATION_COUNT] = { 0 };
+    int candidateTiles[ELEVATION_COUNT][AUTOMATIC_ELEVATOR_CANDIDATE_MAX];
+
+    *currentLevelPtr = -1;
+    elevatorData->levelCount = 0;
+
+    // First pass: collect all original scripted elevator markers.
+    Object* object = objectFindFirst();
+
+    while (object != nullptr) {
+        if (FID_TYPE(object->fid) == OBJ_TYPE_SCENERY) {
+            char fileName[FILENAME_LENGTH];
+
+            if (artCopyFileName(
+                    OBJ_TYPE_SCENERY,
+                    artGetIndex(object->fid),
+                    fileName) == 0) {
+
+                int elevation = object->elevation;
+
+                if (elevation >= 0 && elevation < ELEVATION_COUNT
+                    && strncmp(fileName, "elevstub", 8) == 0) {
+
+                    if (stubCount[elevation]
+                        >= AUTOMATIC_ELEVATOR_CANDIDATE_MAX) {
+                        return -1;
+                    }
+
+                    stubTiles[elevation][stubCount[elevation]] =
+                        object->tile;
+
+                    stubCount[elevation]++;
+                }
+            }
+        }
+
+        object = objectFindNext();
+    }
+
+    // Second pass: collect eligible elevator artwork on every elevation.
+    object = objectFindFirst();
+
+    while (object != nullptr) {
+        if (FID_TYPE(object->fid) == OBJ_TYPE_SCENERY) {
+            char fileName[FILENAME_LENGTH];
+
+            if (artCopyFileName(
+                    OBJ_TYPE_SCENERY,
+                    artGetIndex(object->fid),
+                    fileName) == 0) {
+
+                int elevation = object->elevation;
+
+                if (elevation >= 0 && elevation < ELEVATION_COUNT
+                    && strncmp(fileName, artworkName,
+                        strlen(artworkName)) == 0) {
+
+                    bool scriptedElevator = false;
+
+                    for (int stub = 0; stub < stubCount[elevation]; stub++) {
+                        if (tileDistanceBetween(
+                                object->tile,
+                                stubTiles[elevation][stub])
+                            <= AUTOMATIC_ELEVATOR_STUB_DISTANCE) {
+                            scriptedElevator = true;
+                            break;
+                        }
+                    }
+
+                    if (!scriptedElevator) {
+                        if (candidateCount[elevation]
+                            >= AUTOMATIC_ELEVATOR_CANDIDATE_MAX) {
+                            return -1;
+                        }
+
+                        candidateTiles[elevation]
+                            [candidateCount[elevation]] = object->tile;
+
+                        candidateCount[elevation]++;
+                    }
+                }
+            }
+        }
+
+        object = objectFindNext();
+    }
+
+    // Locate the exact elevator the player clicked.
+    int clickedCandidateCount = 0;
+
+    for (int i = 0; i < candidateCount[gElevation]; i++) {
+        if (candidateTiles[gElevation][i] == clickedTile) {
+            clickedCandidateCount++;
+        }
+    }
+
+    if (clickedCandidateCount != 1) {
+        return -1;
+    }
+
+    // Match the clicked elevator with a corresponding candidate
+    // on each other elevation.
+    for (int elevation = 0; elevation < ELEVATION_COUNT; elevation++) {
+        int candidateTotal = candidateCount[elevation];
+
+        // This 'shaft' does not necessarily serve every elevation.
+        if (candidateTotal == 0) {
+            continue;
+        }
+
+        int selectedArtworkTile = -1;
+
+        if (elevation == gElevation) {
+            selectedArtworkTile = clickedTile;
+        } else {
+            int bestIndex = -1;
+            int bestDistance = -1;
+            bool nearestIsAmbiguous = false;
+
+            // Find the nearest candidate to the clicked elevator.
+            for (int i = 0; i < candidateTotal; i++) {
+                int distance = tileDistanceBetween(
+                    clickedTile,
+                    candidateTiles[elevation][i]);
+
+                if (bestDistance == -1 || distance < bestDistance) {
+                    bestDistance = distance;
+                    bestIndex = i;
+                    nearestIsAmbiguous = false;
+                } else if (distance == bestDistance) {
+                    nearestIsAmbiguous = true;
+                }
+            }
+
+            if (bestIndex == -1 || nearestIsAmbiguous) {
+                return -1;
+            }
+
+            int possibleTile = candidateTiles[elevation][bestIndex];
+
+            // If there is only one elevator on each elevation,
+            // there is no competing shaft to confuse the association.
+            if (!(candidateCount[gElevation] == 1
+                    && candidateTotal == 1)) {
+
+                if (bestDistance > AUTOMATIC_ELEVATOR_STACK_DISTANCE) {
+                    return -1;
+                }
+
+                // Check the relationship in the opposite direction.
+                // The selected candidate must also be closest to the
+                // elevator the player originally clicked.
+                int reverseBestIndex = -1;
+                int reverseBestDistance = -1;
+                bool reverseIsAmbiguous = false;
+
+                for (int i = 0; i < candidateCount[gElevation]; i++) {
+                    int distance = tileDistanceBetween(
+                        possibleTile,
+                        candidateTiles[gElevation][i]);
+
+                    if (reverseBestDistance == -1
+                        || distance < reverseBestDistance) {
+                        reverseBestDistance = distance;
+                        reverseBestIndex = i;
+                        reverseIsAmbiguous = false;
+                    } else if (distance == reverseBestDistance) {
+                        reverseIsAmbiguous = true;
+                    }
+                }
+
+                if (reverseIsAmbiguous
+                    || reverseBestIndex == -1
+                    || candidateTiles[gElevation][reverseBestIndex]
+                        != clickedTile) {
+                    return -1;
+                }
+            }
+
+            selectedArtworkTile = possibleTile;
+        }
+
+        // Add the matched elevator location to the virtual elevator.
+        int level = elevatorData->levelCount;
+
+        if (level >= ELEVATOR_LEVEL_MAX) {
+            return -1;
+        }
+
+        elevatorData->levels[level].map = gMapHeader.index;
+        elevatorData->levels[level].elevation = elevation;
+
+        elevatorData->levels[level].tile =
+            tileGetTileInDirection(
+                selectedArtworkTile,
+                ROTATION_SE,
+                3);
+
+        elevatorData->levels[level].label = '1' + level;
+
+        if (elevation == gElevation) {
+            *currentLevelPtr = level;
+        }
+
+        elevatorData->levelCount++;
+    }
+
+    if (elevatorData->levelCount < 2) {
+        return -1;
+    }
+
+    if (*currentLevelPtr == -1) {
+        return -1;
+    }
+
+    return 0;
+}
+
+static int elevatorAutomaticAppearanceApply(
+    ElevatorData* elevatorData,
+    const char* artworkName)
+{
+    if (elevatorData == nullptr
+        || artworkName == nullptr
+        || elevatorData->levelCount < 2
+        || elevatorData->levelCount > 4) {
+        return -1;
+    }
+
+    // Start with the standard appearance.
+    elevatorData->backgroundFrmId =
+        AUTOMATIC_ELEVATOR_DEFAULT_BACKGROUND_FRM;
+
+    elevatorData->panelFrmId = -1;
+
+    AutomaticElevatorAppearance* appearance =
+        elevatorAutomaticAppearanceGet(artworkName, false);
+
+    if (appearance == nullptr) {
+        return 0;
+    }
+
+    int index = elevatorData->levelCount - 2;
+
+    if (appearance->backgroundFrmId[index] >= 0) {
+        elevatorData->backgroundFrmId =
+            appearance->backgroundFrmId[index];
+    }
+
+    if (appearance->panelFrmId[index] >= 0) {
+        elevatorData->panelFrmId =
+            appearance->panelFrmId[index];
+    }
+
+    return 0;
+}
+
+// Finds an automatic elevator, shows its floor selcetor, and handles travel.
+static int elevatorRunAutomatic(const char* artworkName, int clickedTile)
+{
+    ElevatorData elevatorData;
+    elevatorDataInit(&elevatorData);
+
+    int currentLevel = -1;
+
+    // Discover the floors belonging to the clicked elevator shaft.
+    if (elevatorDiscoverAutomatic(
+            &elevatorData,
+            artworkName,
+            clickedTile,
+            &currentLevel) == -1) {
+        return ELEVATOR_AUTOMATIC_NOT_HANDLED;
+    }
+
+    // Select the appropriate appearance for the discovered button count.
+    if (elevatorAutomaticAppearanceApply(
+            &elevatorData,
+            artworkName) == -1) {
+        return ELEVATOR_AUTOMATIC_NOT_HANDLED;
+    }
+
+    int selectedLevel = -1;
+
+    int result = elevatorShowSelection(
+        &elevatorData,
+        currentLevel,
+        &selectedLevel);
+
+    // The selector failed to open or encountered an error.
+    if (result == -1) {
+        return ELEVATOR_AUTOMATIC_NOT_HANDLED;
+    }
+
+    // The selector opened successfully, but the player pressed Escape.
+    if (selectedLevel == -1) {
+        return ELEVATOR_AUTOMATIC_CANCELLED;
+    }
+
+    // Reject any unexpected selection value.
+    if (selectedLevel < 0
+        || selectedLevel >= elevatorData.levelCount) {
+        return ELEVATOR_AUTOMATIC_NOT_HANDLED;
+    }
+
+    // Use the normal map transition so companions are placed as usual.
+    MapTransition transition;
+    memset(&transition, 0, sizeof(transition));
+
+    transition.map = elevatorData.levels[selectedLevel].map;
+    transition.elevation = elevatorData.levels[selectedLevel].elevation;
+    transition.tile = elevatorData.levels[selectedLevel].tile;
+    transition.rotation = gDude->rotation;
+
+    mapSetTransition(&transition);
+
+    return ELEVATOR_AUTOMATIC_TRAVELLED;
+}
+
+// Opens and handles an automatically detected elevator.
+int elevatorUseAutomatic(const char* artworkName, int clickedTile)
+{
+    // Only artwork registered in elevators.txt can be automatic elevators.
+    if (elevatorAutomaticAppearanceGet(artworkName, false) == nullptr) {
+        return ELEVATOR_AUTOMATIC_NOT_HANDLED;
+    }
+
+    return elevatorRunAutomatic(artworkName, clickedTile);
+}
+
+// Presents elevator dialog for the player to pick a desired level.
 //
 // 0x43EF5C
 int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tilePtr)
@@ -884,13 +1384,6 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
         || elevatorData->levelCount > ELEVATOR_LEVEL_MAX) {
         return -1;
     }
-
-    // SFALL
-    if (elevatorWindowInit(elevatorData) == -1) {
-        return -1;
-    }
-
-    touch_set_touchscreen_mode(true);
 
     int index;
     for (index = 0; index < elevatorData->levelCount; index++) {
@@ -908,7 +1401,6 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
             *elevationPtr += index;
         }
     }
-
 
     if (IS_FALLOUT_1()) {
         // F1's Glow elevator has a special adjustment on entry.
@@ -942,113 +1434,21 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
         }
     }
 
-    debugPrint("\n the start elev level %d\n", *elevationPtr);
+    int selectedLevel = -1;
 
-    int gaugeSliceSize = (_elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth() * _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight()) / 13;
-    float gaugeUnitsPerLevel = 12.0f / (float)(elevatorData->levelCount - 1);
-
-    blitBufferToBuffer(
-        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getData() + gaugeSliceSize * (int)((float)(*elevationPtr) * gaugeUnitsPerLevel),
-        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
-        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight() / 13,
-        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
-        gElevatorWindowBuffer + _elevatorBackgroundFrmImage.getWidth() * 41 + 121,
-        _elevatorBackgroundFrmImage.getWidth());
-
-    windowRefresh(gElevatorWindow);
-
-    bool done = false;
-    int keyCode;
-
-    while (!done) {
-        sharedFpsLimiter.mark();
-
-        keyCode = inputGetInput();
-
-        if (keyCode == KEY_ESCAPE) {
-            done = true;
-        }
-
-        if (keyCode >= 500 && keyCode < 504) {
-            done = true;
-        }
-
-        if (keyCode > 0 && keyCode < 500) {
-            int level = elevatorGetLevelFromKeyCode(elevatorData, keyCode);
-
-            if (level != 0) {
-                keyCode = 500 + level - 1;
-                done = true;
-            }
-        }
-
-        renderPresent();
-        sharedFpsLimiter.throttle();
+    if (elevatorShowSelection(elevatorData, *elevationPtr, &selectedLevel) == -1) {
+        return -1;
     }
 
-    if (keyCode != KEY_ESCAPE) {
-        keyCode -= 500;
-
-        if (*elevationPtr != keyCode) {
-            float levelStep = (float)(elevatorData->levelCount - 1) / 12.0f;
-
-            unsigned int delay = (unsigned int)(levelStep * 276.92307);
-
-            if (keyCode < *elevationPtr) {
-                levelStep = -levelStep;
-            }
-
-            int numberOfLevelsTravelled = keyCode - *elevationPtr;
-
-            if (numberOfLevelsTravelled < 0) {
-                numberOfLevelsTravelled = -numberOfLevelsTravelled;
-            }
-
-            soundPlayFile(gElevatorSoundEffects[elevatorData->levelCount - 2][numberOfLevelsTravelled]);
-
-            float targetGaugePosition = (float)keyCode * gaugeUnitsPerLevel;
-            float currentGaugePosition = (float)(*elevationPtr) * gaugeUnitsPerLevel;
-
-            do {
-                sharedFpsLimiter.mark();
-
-                unsigned int tick = getTicks();
-                currentGaugePosition += levelStep;
-
-                blitBufferToBuffer(
-                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getData() + gaugeSliceSize * (int)currentGaugePosition,
-                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
-                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight() / 13,
-                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
-                    gElevatorWindowBuffer + _elevatorBackgroundFrmImage.getWidth() * 41 + 121,
-                    _elevatorBackgroundFrmImage.getWidth());
-
-                windowRefresh(gElevatorWindow);
-
-                delay_ms(delay - (getTicks() - tick));
-
-                renderPresent();
-                sharedFpsLimiter.throttle();
-            } while ((levelStep <= 0.0 || currentGaugePosition < targetGaugePosition)
-                && (levelStep > 0.0 || currentGaugePosition > targetGaugePosition));
-
-            inputPauseForTocks(200);
-        }
-    }
-
-    elevatorWindowFree();
-    touch_set_touchscreen_mode(false);
-
-    if (keyCode != KEY_ESCAPE) {
-        ElevatorLevelData* description = &(elevatorData->levels[keyCode]);
+    if (selectedLevel != -1) {
+        ElevatorLevelData* description = &(elevatorData->levels[selectedLevel]);
 
         *mapPtr = description->map;
         *elevationPtr = description->elevation;
         *tilePtr = description->tile;
     } else {
-        // F1 CE: the Glow lower elevator adjusts the elevation on entry
-        // (above). Undo that adjustment on cancel so the caller sees the
-        // original elevation and the player stays on their current floor.
+        // F1 CE: the Glow lower elevator adjusts the elevation on entry.
+        // Undo that adjustment on cancel so the player stays on their floor.
         if (IS_FALLOUT_1() && elevator == ELEVATOR_GLOW_LOWER) {
             *elevationPtr += 2;
         }
@@ -1057,8 +1457,8 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
     return 0;
 }
 
-
 // 0x43F324
+
 static int elevatorWindowInit(ElevatorData* elevatorData)
 {
     if (elevatorData == nullptr) {
@@ -1086,6 +1486,8 @@ static int elevatorWindowInit(ElevatorData* elevatorData)
         for (int reversedIndex = index - 1; reversedIndex >= 0; reversedIndex--) {
             _elevatorFrmImages[reversedIndex].unlock();
         }
+
+        scriptsEnable();
 
         if (gElevatorWindowIsoWasEnabled) {
             isoEnable();
@@ -1118,6 +1520,8 @@ static int elevatorWindowInit(ElevatorData* elevatorData)
             _elevatorFrmImages[index].unlock();
         }
 
+        scriptsEnable();
+
         if (gElevatorWindowIsoWasEnabled) {
             isoEnable();
         }
@@ -1143,6 +1547,8 @@ static int elevatorWindowInit(ElevatorData* elevatorData)
         for (int index = 0; index < ELEVATOR_FRM_COUNT; index++) {
             _elevatorFrmImages[index].unlock();
         }
+
+        scriptsEnable();
 
         if (gElevatorWindowIsoWasEnabled) {
             isoEnable();
@@ -1231,6 +1637,129 @@ static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode)
             return index + 1;
         }
     }
+
+    return 0;
+}
+
+// Opens the elevator window and handles floor selection.
+// The caller remains decides what the selected floor means.
+static int elevatorShowSelection(
+    ElevatorData* elevatorData,
+    int gaugeLevel,
+    int* selectedLevelPtr)
+{
+    if (elevatorData == nullptr || selectedLevelPtr == nullptr) {
+        return -1;
+    }
+
+    *selectedLevelPtr = -1;
+
+    if (elevatorWindowInit(elevatorData) == -1) {
+        return -1;
+    }
+
+    touch_set_touchscreen_mode(true);
+
+    int gaugeSliceSize = (_elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth()
+        * _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight()) / 13;
+
+    float gaugeUnitsPerLevel = 12.0f / (float)(elevatorData->levelCount - 1);
+
+    blitBufferToBuffer(
+        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getData()
+            + gaugeSliceSize * (int)((float)gaugeLevel * gaugeUnitsPerLevel),
+        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
+        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight() / 13,
+        _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
+        gElevatorWindowBuffer + _elevatorBackgroundFrmImage.getWidth() * 41 + 121,
+        _elevatorBackgroundFrmImage.getWidth());
+
+    windowRefresh(gElevatorWindow);
+
+    bool done = false;
+    int keyCode;
+
+    while (!done) {
+        sharedFpsLimiter.mark();
+
+        keyCode = inputGetInput();
+
+        if (keyCode == KEY_ESCAPE) {
+            done = true;
+        }
+
+        if (keyCode >= 500 && keyCode < 504) {
+            done = true;
+        }
+
+        if (keyCode > 0 && keyCode < 500) {
+            int level = elevatorGetLevelFromKeyCode(elevatorData, keyCode);
+
+            if (level != 0) {
+                keyCode = 500 + level - 1;
+                done = true;
+            }
+        }
+
+        renderPresent();
+        sharedFpsLimiter.throttle();
+    }
+
+    if (keyCode != KEY_ESCAPE) {
+        int selectedLevel = keyCode - 500;
+
+        if (gaugeLevel != selectedLevel) {
+            float levelStep = (float)(elevatorData->levelCount - 1) / 12.0f;
+
+            unsigned int delay = (unsigned int)(levelStep * 276.92307);
+
+            if (selectedLevel < gaugeLevel) {
+                levelStep = -levelStep;
+            }
+
+            int numberOfLevelsTravelled = selectedLevel - gaugeLevel;
+
+            if (numberOfLevelsTravelled < 0) {
+                numberOfLevelsTravelled = -numberOfLevelsTravelled;
+            }
+
+            soundPlayFile(gElevatorSoundEffects[elevatorData->levelCount - 2][numberOfLevelsTravelled]);
+
+            float targetGaugePosition = (float)selectedLevel * gaugeUnitsPerLevel;
+            float currentGaugePosition = (float)gaugeLevel * gaugeUnitsPerLevel;
+
+            do {
+                sharedFpsLimiter.mark();
+
+                unsigned int tick = getTicks();
+                currentGaugePosition += levelStep;
+
+                blitBufferToBuffer(
+                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getData()
+                        + gaugeSliceSize * (int)currentGaugePosition,
+                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
+                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight() / 13,
+                    _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth(),
+                    gElevatorWindowBuffer + _elevatorBackgroundFrmImage.getWidth() * 41 + 121,
+                    _elevatorBackgroundFrmImage.getWidth());
+
+                windowRefresh(gElevatorWindow);
+
+                delay_ms(delay - (getTicks() - tick));
+
+                renderPresent();
+                sharedFpsLimiter.throttle();
+            } while ((levelStep <= 0.0 || currentGaugePosition < targetGaugePosition)
+                && (levelStep > 0.0 || currentGaugePosition > targetGaugePosition));
+
+            inputPauseForTocks(200);
+        }
+
+        *selectedLevelPtr = selectedLevel;
+    }
+
+    elevatorWindowFree();
+    touch_set_touchscreen_mode(false);
 
     return 0;
 }

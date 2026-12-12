@@ -31,7 +31,14 @@ typedef enum Elevator {
     ELEVATOR_COUNT,
 } Elevator;
 
+typedef enum ElevatorAutomaticResult {
+    ELEVATOR_AUTOMATIC_NOT_HANDLED = -1,
+    ELEVATOR_AUTOMATIC_TRAVELLED = 0,
+    ELEVATOR_AUTOMATIC_CANCELLED = 1,
+} ElevatorAutomaticResult;
+
 int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tilePtr);
+int elevatorUseAutomatic(const char* artworkName, int clickedTile);
 
 void elevatorsInit();
 void elevatorsLoadDefinitions();
