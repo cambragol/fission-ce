@@ -1,8 +1,8 @@
 #include "elevator.h"
 
 #include <ctype.h>
-#include <string.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <algorithm>
 
@@ -21,16 +21,16 @@
 #include "map.h"
 #include "memory.h"
 #include "mod_config.h"
+#include "object.h"
 #include "pipboy.h"
 #include "proto.h"
 #include "scripts.h"
 #include "settings.h"
 #include "svga.h"
-#include "touch.h"
 #include "tile.h"
+#include "touch.h"
 #include "window_manager.h"
 #include "worldmap.h"
-#include "object.h"
 
 namespace fallout {
 
@@ -76,7 +76,8 @@ static AutomaticElevatorAppearance* elevatorAutomaticAppearanceGet(
     for (int i = 0; i < gAutomaticElevatorAppearanceCount; i++) {
         if (strcmp(
                 gAutomaticElevatorAppearances[i].artworkName,
-                artworkName) == 0) {
+                artworkName)
+            == 0) {
             return &gAutomaticElevatorAppearances[i];
         }
     }
@@ -88,8 +89,7 @@ static AutomaticElevatorAppearance* elevatorAutomaticAppearanceGet(
         return nullptr;
     }
 
-    AutomaticElevatorAppearance* appearance =
-        &gAutomaticElevatorAppearances[gAutomaticElevatorAppearanceCount];
+    AutomaticElevatorAppearance* appearance = &gAutomaticElevatorAppearances[gAutomaticElevatorAppearanceCount];
 
     memset(appearance, 0, sizeof(*appearance));
 
@@ -328,12 +328,12 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
         const char automaticPrefix[] = "AutomaticElevator:";
 
         if (strncmp(section, automaticPrefix,
-                sizeof(automaticPrefix) - 1) == 0) {
+                sizeof(automaticPrefix) - 1)
+            == 0) {
 
             const char* artworkName = section + sizeof(automaticPrefix) - 1;
 
-            AutomaticElevatorAppearance* appearance =
-                elevatorAutomaticAppearanceGet(artworkName, true);
+            AutomaticElevatorAppearance* appearance = elevatorAutomaticAppearanceGet(artworkName, true);
 
             if (appearance == nullptr) {
                 continue;
@@ -1025,7 +1025,6 @@ static int elevatorShowSelection(
     int gaugeLevel,
     int* selectedLevelPtr);
 
-
 static int elevatorDiscoverAutomatic(
     ElevatorData* elevatorData,
     const char* artworkName,
@@ -1059,7 +1058,8 @@ static int elevatorDiscoverAutomatic(
             if (artCopyFileName(
                     OBJ_TYPE_SCENERY,
                     artGetIndex(object->fid),
-                    fileName) == 0) {
+                    fileName)
+                == 0) {
 
                 int elevation = object->elevation;
 
@@ -1071,8 +1071,7 @@ static int elevatorDiscoverAutomatic(
                         return -1;
                     }
 
-                    stubTiles[elevation][stubCount[elevation]] =
-                        object->tile;
+                    stubTiles[elevation][stubCount[elevation]] = object->tile;
 
                     stubCount[elevation]++;
                 }
@@ -1092,13 +1091,15 @@ static int elevatorDiscoverAutomatic(
             if (artCopyFileName(
                     OBJ_TYPE_SCENERY,
                     artGetIndex(object->fid),
-                    fileName) == 0) {
+                    fileName)
+                == 0) {
 
                 int elevation = object->elevation;
 
                 if (elevation >= 0 && elevation < ELEVATION_COUNT
                     && strncmp(fileName, artworkName,
-                        strlen(artworkName)) == 0) {
+                           strlen(artworkName))
+                        == 0) {
 
                     bool scriptedElevator = false;
 
@@ -1119,7 +1120,8 @@ static int elevatorDiscoverAutomatic(
                         }
 
                         candidateTiles[elevation]
-                            [candidateCount[elevation]] = object->tile;
+                                      [candidateCount[elevation]]
+                            = object->tile;
 
                         candidateCount[elevation]++;
                     }
@@ -1235,11 +1237,10 @@ static int elevatorDiscoverAutomatic(
         elevatorData->levels[level].map = gMapHeader.index;
         elevatorData->levels[level].elevation = elevation;
 
-        elevatorData->levels[level].tile =
-            tileGetTileInDirection(
-                selectedArtworkTile,
-                ROTATION_SE,
-                3);
+        elevatorData->levels[level].tile = tileGetTileInDirection(
+            selectedArtworkTile,
+            ROTATION_SE,
+            3);
 
         elevatorData->levels[level].label = '1' + level;
 
@@ -1273,13 +1274,11 @@ static int elevatorAutomaticAppearanceApply(
     }
 
     // Start with the standard appearance.
-    elevatorData->backgroundFrmId =
-        AUTOMATIC_ELEVATOR_DEFAULT_BACKGROUND_FRM;
+    elevatorData->backgroundFrmId = AUTOMATIC_ELEVATOR_DEFAULT_BACKGROUND_FRM;
 
     elevatorData->panelFrmId = -1;
 
-    AutomaticElevatorAppearance* appearance =
-        elevatorAutomaticAppearanceGet(artworkName, false);
+    AutomaticElevatorAppearance* appearance = elevatorAutomaticAppearanceGet(artworkName, false);
 
     if (appearance == nullptr) {
         return 0;
@@ -1288,13 +1287,11 @@ static int elevatorAutomaticAppearanceApply(
     int index = elevatorData->levelCount - 2;
 
     if (appearance->backgroundFrmId[index] >= 0) {
-        elevatorData->backgroundFrmId =
-            appearance->backgroundFrmId[index];
+        elevatorData->backgroundFrmId = appearance->backgroundFrmId[index];
     }
 
     if (appearance->panelFrmId[index] >= 0) {
-        elevatorData->panelFrmId =
-            appearance->panelFrmId[index];
+        elevatorData->panelFrmId = appearance->panelFrmId[index];
     }
 
     return 0;
@@ -1313,14 +1310,16 @@ static int elevatorRunAutomatic(const char* artworkName, int clickedTile)
             &elevatorData,
             artworkName,
             clickedTile,
-            &currentLevel) == -1) {
+            &currentLevel)
+        == -1) {
         return ELEVATOR_AUTOMATIC_NOT_HANDLED;
     }
 
     // Select the appropriate appearance for the discovered button count.
     if (elevatorAutomaticAppearanceApply(
             &elevatorData,
-            artworkName) == -1) {
+            artworkName)
+        == -1) {
         return ELEVATOR_AUTOMATIC_NOT_HANDLED;
     }
 
@@ -1661,7 +1660,8 @@ static int elevatorShowSelection(
     touch_set_touchscreen_mode(true);
 
     int gaugeSliceSize = (_elevatorFrmImages[ELEVATOR_FRM_GAUGE].getWidth()
-        * _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight()) / 13;
+                             * _elevatorFrmImages[ELEVATOR_FRM_GAUGE].getHeight())
+        / 13;
 
     float gaugeUnitsPerLevel = 12.0f / (float)(elevatorData->levelCount - 1);
 
