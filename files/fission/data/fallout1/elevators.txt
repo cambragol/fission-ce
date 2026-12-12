@@ -11,20 +11,39 @@
 ; background, panel, floor count, and labels. Destinations are never copied.
 
 [AutomaticElevator:velev03.frm]
-; BackgroundFrm2Buttons=...
-; PanelFrm2Buttons=...
-; BackgroundFrm3Buttons=...
-; PanelFrm3Buttons=...
-; BackgroundFrm4Buttons=...
+BackgroundFrm2Buttons=148
+PanelFrm2Buttons=5510
+BackgroundFrm3Buttons=148
+; PanelFrm3Buttons=
+BackgroundFrm4Buttons=148
 ; PanelFrm4Buttons=...
 
 [AutomaticElevator:elevator.frm]
-; BackgroundFrm2Buttons=...
-; PanelFrm2Buttons=...
-; BackgroundFrm3Buttons=...
-; PanelFrm3Buttons=...
-; BackgroundFrm4Buttons=...
+BackgroundFrm2Buttons=388
+PanelFrm2Buttons=7910
+BackgroundFrm3Buttons=388
+PanelFrm3Buttons= 7911
+BackgroundFrm4Buttons=388
 ; PanelFrm4Buttons=...
+
+[AutomaticElevator:ELEV10.frm]
+BackgroundFrm2Buttons=388
+PanelFrm2Buttons=7910
+BackgroundFrm3Buttons=388
+PanelFrm3Buttons= 7911
+BackgroundFrm4Buttons=388
+; PanelFrm4Buttons=...
+
+[AutomaticElevator:velev07.frm]
+BackgroundFrm2Buttons=144
+PanelFrm2Buttons=4710
+BackgroundFrm3Buttons=144
+; PanelFrm3Buttons=
+BackgroundFrm4Buttons=144
+; PanelFrm4Buttons=
+
+;[AutomaticElevator:new_elevator.frm]
+;BackgroundFrm2Buttons=-1
 
 [00]
 LegacyId=0

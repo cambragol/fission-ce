@@ -48,3 +48,7 @@ DI_TALKF.FRM        ; Fallout 1 Talk window with money and 'Tell Me About'
 DI_TALK2.FRM        ; Fallout 2 Talk window with money and no 'Tell Me About'
 WM_ALPHA.FRM	    ; Worldmap Label Alphabet
 WM_BACK.FRM	        ; Worldmap Label Background
+EL_BOS12.frm        ; Two button elevator panel
+EL_VAU12.frm        ; Two button vault elevator panel
+EL_MAS12.frm        ; Two button ruined vault elevator panel
+EL_BOS13.frm        ; Three button elevator panel
