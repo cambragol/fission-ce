@@ -1092,7 +1092,8 @@ static int elevatorDiscoverAutomatic(
             if (artCopyFileName(
                     OBJ_TYPE_SCENERY,
                     artGetIndex(object->fid),
-                    fileName) == 0) {
+                    fileName)
+                == 0) {
 
                 // Remove the file extension before comparing artwork names.
                 char* extension = strrchr(fileName, '.');
