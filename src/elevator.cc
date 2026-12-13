@@ -23,6 +23,7 @@
 #include "mod_config.h"
 #include "object.h"
 #include "pipboy.h"
+#include "platform_compat.h"
 #include "proto.h"
 #include "scripts.h"
 #include "settings.h"
@@ -74,7 +75,7 @@ static AutomaticElevatorAppearance* elevatorAutomaticAppearanceGet(
     }
 
     for (int i = 0; i < gAutomaticElevatorAppearanceCount; i++) {
-        if (strcmp(
+        if (compat_stricmp(
                 gAutomaticElevatorAppearances[i].artworkName,
                 artworkName)
             == 0) {
@@ -1091,15 +1092,18 @@ static int elevatorDiscoverAutomatic(
             if (artCopyFileName(
                     OBJ_TYPE_SCENERY,
                     artGetIndex(object->fid),
-                    fileName)
-                == 0) {
+                    fileName) == 0) {
+
+                // Remove the file extension before comparing artwork names.
+                char* extension = strrchr(fileName, '.');
+                if (extension != nullptr) {
+                    *extension = '\0';
+                }
 
                 int elevation = object->elevation;
 
                 if (elevation >= 0 && elevation < ELEVATION_COUNT
-                    && strncmp(fileName, artworkName,
-                           strlen(artworkName))
-                        == 0) {
+                    && compat_stricmp(fileName, artworkName) == 0) {
 
                     bool scriptedElevator = false;
 
@@ -1363,12 +1367,27 @@ static int elevatorRunAutomatic(const char* artworkName, int clickedTile)
 // Opens and handles an automatically detected elevator.
 int elevatorUseAutomatic(const char* artworkName, int clickedTile)
 {
-    // Only artwork registered in elevators.txt can be automatic elevators.
-    if (elevatorAutomaticAppearanceGet(artworkName, false) == nullptr) {
+    if (artworkName == nullptr || artworkName[0] == '\0') {
         return ELEVATOR_AUTOMATIC_NOT_HANDLED;
     }
 
-    return elevatorRunAutomatic(artworkName, clickedTile);
+    // Remove the artwork file extensoin before looking up its definition.
+    char baseName[FILENAME_LENGTH];
+
+    strncpy(baseName, artworkName, sizeof(baseName) - 1);
+    baseName[sizeof(baseName) - 1] = '\0';
+
+    char* extension = strrchr(baseName, '.');
+    if (extension != nullptr) {
+        *extension = '\0';
+    }
+
+    // Only artwork registered in elevators.txt can be automatic elevators.
+    if (elevatorAutomaticAppearanceGet(baseName, false) == nullptr) {
+        return ELEVATOR_AUTOMATIC_NOT_HANDLED;
+    }
+
+    return elevatorRunAutomatic(baseName, clickedTile);
 }
 
 // Presents elevator dialog for the player to pick a desired level.
