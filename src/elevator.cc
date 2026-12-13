@@ -141,7 +141,7 @@ typedef struct ElevatorData {
     int levelCount;
 
     ElevatorLevelData levels[ELEVATOR_LEVEL_MAX];
-
+    // Legacy sfall elevator.ini gauge adjustments.
     int gaugeAdjustCount;
     int gaugeAdjustMinElevation[2];
     int gaugeAdjustMaxElevation[2];
@@ -149,14 +149,16 @@ typedef struct ElevatorData {
     bool gaugeAdjustHasMin[2];
     bool gaugeAdjustHasMax[2];
 
+    // new gauge adjustments for FISSION mods
+    int gaugePositionForLevel[ELEVATOR_LEVEL_MAX];
+    bool hasGaugePositionForLevel[ELEVATOR_LEVEL_MAX];
 } ElevatorData;
 
 static ElevatorData* gElevatorData = nullptr;
 static int gElevatorDataCount = 0;
 static int gElevatorDataCapacity = 0;
-static int gElevatorDefaultGaugeAdjustMinElevation = 0;
-static int gElevatorDefaultGaugeAdjustAmount = 0;
-static bool gElevatorHasDefaultGaugeAdjust = false;
+static const int gElevatorDefaultGaugeAdjustMinElevation = 4;
+static const int gElevatorDefaultGaugeAdjustAmount = -3;
 
 static void elevatorDataInit(ElevatorData* elevator)
 {
@@ -299,20 +301,8 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
 
     // Reset shared settings when loading the game's built-in definitions.
     if (modName == nullptr) {
-        gElevatorDefaultGaugeAdjustMinElevation = 0;
-        gElevatorDefaultGaugeAdjustAmount = 0;
-        gElevatorHasDefaultGaugeAdjust = false;
-
         // Start with a clean automatic elevator appearance registry.
         gAutomaticElevatorAppearanceCount = 0;
-    }
-
-    // A mod can also override the shared Fallout 2 gauge adjustment.
-    if (configGetInt(&config, "Settings", "Fallout2DefaultGaugeAdjustMinElevation",
-            &gElevatorDefaultGaugeAdjustMinElevation)
-        && configGetInt(&config, "Settings", "Fallout2DefaultGaugeAdjustAmount",
-            &gElevatorDefaultGaugeAdjustAmount)) {
-        gElevatorHasDefaultGaugeAdjust = true;
     }
 
     int loadedCount = 0;
@@ -475,30 +465,14 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
             continue;
         }
 
-        // Read up to two optional gauge adjustment rules.
-        for (int rule = 0; rule < 2; rule++) {
+        // Read optional gauge position overrides.
+        for (int level = 0; level < loaded.levelCount; level++) {
             char key[48];
-            int amount;
 
-            snprintf(key, sizeof(key), "GaugeAdjust%dMinElevation", rule + 1);
+            snprintf(key, sizeof(key), "GaugePositionForLevel%d", level + 1);
 
-            if (configGetInt(&config, section, key,
-                    &loaded.gaugeAdjustMinElevation[rule])) {
-                loaded.gaugeAdjustHasMin[rule] = true;
-            }
-
-            snprintf(key, sizeof(key), "GaugeAdjust%dMaxElevation", rule + 1);
-
-            if (configGetInt(&config, section, key,
-                    &loaded.gaugeAdjustMaxElevation[rule])) {
-                loaded.gaugeAdjustHasMax[rule] = true;
-            }
-
-            snprintf(key, sizeof(key), "GaugeAdjust%dAmount", rule + 1);
-
-            if (configGetInt(&config, section, key, &amount)) {
-                loaded.gaugeAdjustAmount[rule] = amount;
-                loaded.gaugeAdjustCount = rule + 1;
+            if (configGetInt(&config, section, key, &loaded.gaugePositionForLevel[level])) {
+                loaded.hasGaugePositionForLevel[level] = true;
             }
         }
 
@@ -511,6 +485,15 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
         if (elevator == nullptr) {
             configFree(&config);
             return -1;
+        }
+
+        // Preserve gauge position overrides from earlier definition files.
+        for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
+            if (elevator->hasGaugePositionForLevel[level]
+                && !loaded.hasGaugePositionForLevel[level]) {
+                loaded.gaugePositionForLevel[level] = elevator->gaugePositionForLevel[level];
+                loaded.hasGaugePositionForLevel[level] = true;
+            }
         }
 
         *elevator = loaded;
@@ -1391,9 +1374,36 @@ int elevatorUseAutomatic(const char* artworkName, int clickedTile)
     return elevatorRunAutomatic(baseName, clickedTile);
 }
 
+// Applies the original Fallout 2 elevator gauge adjustments.
+static void elevatorApplyFallout2GaugeAdjustments(int elevator, int* elevationPtr)
+{
+    switch (elevator) {
+    case 4:
+        if (*elevationPtr == 4) {
+            *elevationPtr -= 2;
+        }
+        break;
+
+    case 5:
+        if (*elevationPtr >= 2) {
+            *elevationPtr -= 2;
+        }
+        break;
+
+    case 11:
+        if (*elevationPtr <= 2) {
+            *elevationPtr -= 2;
+        } else if (*elevationPtr >= 3) {
+            *elevationPtr -= 3;
+        }
+        break;
+    }
+}
+
 // Presents elevator dialog for the player to pick a desired level.
 //
 // 0x43EF5C
+
 int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tilePtr)
 {
     ElevatorData* elevatorData = elevatorDataFind(elevator);
@@ -1405,6 +1415,8 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
     }
 
     int index;
+    int currentLevelIndex = -1;
+
     for (index = 0; index < elevatorData->levelCount; index++) {
         if (elevatorData->levels[index].map == *mapPtr) {
             break;
@@ -1412,12 +1424,14 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
     }
 
     if (index < elevatorData->levelCount) {
-        int currentLevelIndex = *elevationPtr + index;
+        currentLevelIndex = *elevationPtr + index;
 
         if (currentLevelIndex >= 0
             && currentLevelIndex < elevatorData->levelCount
             && elevatorData->levels[currentLevelIndex].tile != -1) {
             *elevationPtr += index;
+        } else {
+            currentLevelIndex = -1;
         }
     }
 
@@ -1427,7 +1441,10 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
             *elevationPtr -= 2;
         }
     } else {
-        // Apply this elevator's own adjustment rules first.
+        // Apply the original Fallout 2 elevator-specific adjustments.
+        elevatorApplyFallout2GaugeAdjustments(elevator, elevationPtr);
+
+        // Apply additional legacy sfall adjustments.
         for (int rule = 0; rule < elevatorData->gaugeAdjustCount; rule++) {
             bool matches = true;
 
@@ -1447,10 +1464,15 @@ int elevatorSelectLevel(int elevator, int* mapPtr, int* elevationPtr, int* tileP
         }
 
         // Apply the shared Fallout 2 adjustment afterwards.
-        if (gElevatorHasDefaultGaugeAdjust
-            && *elevationPtr >= gElevatorDefaultGaugeAdjustMinElevation) {
+        if (*elevationPtr >= gElevatorDefaultGaugeAdjustMinElevation) {
             *elevationPtr += gElevatorDefaultGaugeAdjustAmount;
         }
+    }
+
+    // An explicit per-level setting takes precedence over vanilla adjustments.
+    if (currentLevelIndex >= 0
+        && elevatorData->hasGaugePositionForLevel[currentLevelIndex]) {
+        *elevationPtr = elevatorData->gaugePositionForLevel[currentLevelIndex];
     }
 
     int selectedLevel = -1;
@@ -1886,6 +1908,36 @@ void elevatorsLoadDefinitions()
 
                         snprintf(key, sizeof(key), "Tile%d", level + 1);
                         configGetInt(&elevatorsConfig, sectionKey, key, &elevatorData->levels[level].tile);
+                    }
+                    
+                    // Read legacy sfall gauge adjustment rules.
+                    for (int rule = 0; rule < 2; rule++) {
+                        char gaugeKey[48];
+                        int amount;
+
+                        snprintf(gaugeKey, sizeof(gaugeKey),
+                            "GaugeAdjust%dMinElevation", rule + 1);
+
+                        if (configGetInt(&elevatorsConfig, sectionKey, gaugeKey,
+                                &elevatorData->gaugeAdjustMinElevation[rule])) {
+                            elevatorData->gaugeAdjustHasMin[rule] = true;
+                        }
+
+                        snprintf(gaugeKey, sizeof(gaugeKey),
+                            "GaugeAdjust%dMaxElevation", rule + 1);
+
+                        if (configGetInt(&elevatorsConfig, sectionKey, gaugeKey,
+                                &elevatorData->gaugeAdjustMaxElevation[rule])) {
+                            elevatorData->gaugeAdjustHasMax[rule] = true;
+                        }
+
+                        snprintf(gaugeKey, sizeof(gaugeKey),
+                            "GaugeAdjust%dAmount", rule + 1);
+
+                        if (configGetInt(&elevatorsConfig, sectionKey, gaugeKey, &amount)) {
+                            elevatorData->gaugeAdjustAmount[rule] = amount;
+                            elevatorData->gaugeAdjustCount = rule + 1;
+                        }
                     }
                 }
 

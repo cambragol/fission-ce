@@ -6,9 +6,6 @@
 ; Map values must exactly match lookup_name in this game's MAPS.TXT.
 ; The current elevator display supports up to four floors per elevator.
 ; The number of elevators is not limited by the old fixed 50-entry array.
-;
-; Optional VisualSource=<section> may share display settings only:
-; background, panel, floor count, and labels. Destinations are never copied.
 
 [AutomaticElevator:velev03]
 BackgroundFrm2Buttons=148
@@ -225,9 +222,6 @@ Level3Tile=14086
 Level4Map=Desert Encounter 1
 Level4Elevation=0
 Level4Tile=-1
-GaugeAdjust1Map=GLOW1
-GaugeAdjust1Amount=-2
-GaugeAdjust1RestoreOnCancel=2
 
 
 [08]
@@ -275,9 +269,6 @@ Level4Map=Desert Encounter 1
 Level4Elevation=0
 Level4Tile=-1
 
-; The F1 source names these last two legacy slots Sierra 1 and Sierra 2.
-; Their destination maps are preserved exactly from the original tables:
-; VAULTNEC for Sierra 1 and GLOW2 for Sierra 2.
 
 [10]
 LegacyId=10

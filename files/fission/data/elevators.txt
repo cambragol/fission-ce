@@ -6,16 +6,6 @@
 ; Map values must exactly match lookup_name in this game's MAPS.TXT.
 ; The current elevator display supports up to four floors per elevator.
 ; The number of elevators is not limited by the old fixed 50-entry array.
-;
-; Fallout 2 uses a common gauge adjustment after elevator-specific rules.
-; Optional VisualSource=<section> may share display settings only:
-; background, panel, floor count, and labels. Destinations are never copied.
-
-[Settings]
-; Applied after elevator-specific rules, matching the common Fallout 2
-; elevation adjustment in elevatorSelectLevel().
-Fallout2DefaultGaugeAdjustMinElevation=4
-Fallout2DefaultGaugeAdjustAmount=-3
 
 [AutomaticElevator:velev03]
 BackgroundFrm2Buttons=148
@@ -164,9 +154,6 @@ Level3Tile=12944
 Level4Map=Desert Encounter 1
 Level4Elevation=0
 Level4Tile=-1
-GaugeAdjust1MinElevation=4
-GaugeAdjust1MaxElevation=4
-GaugeAdjust1Amount=-2
 
 
 [05]
@@ -189,8 +176,6 @@ Level3Tile=-1
 Level4Map=Desert Encounter 1
 Level4Elevation=0
 Level4Tile=-1
-GaugeAdjust1MinElevation=2
-GaugeAdjust1Amount=-2
 
 
 [06]
@@ -328,10 +313,6 @@ Level3Tile=-1
 Level4Map=Desert Encounter 1
 Level4Elevation=0
 Level4Tile=-1
-GaugeAdjust1MaxElevation=2
-GaugeAdjust1Amount=-2
-GaugeAdjust2MinElevation=3
-GaugeAdjust2Amount=-3
 
 
 [12]
