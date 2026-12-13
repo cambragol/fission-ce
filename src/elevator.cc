@@ -1909,7 +1909,7 @@ void elevatorsLoadDefinitions()
                         snprintf(key, sizeof(key), "Tile%d", level + 1);
                         configGetInt(&elevatorsConfig, sectionKey, key, &elevatorData->levels[level].tile);
                     }
-                    
+
                     // Read legacy sfall gauge adjustment rules.
                     for (int rule = 0; rule < 2; rule++) {
                         char gaugeKey[48];
