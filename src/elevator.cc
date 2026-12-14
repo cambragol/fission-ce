@@ -244,6 +244,93 @@ static ElevatorData* elevatorDataFind(int id)
     return nullptr;
 }
 
+static bool elevatorApplyDefinitionOverride(
+    Config* config,
+    const char* section,
+    ElevatorData* elevator)
+{
+    ElevatorData updated = *elevator;
+    char* stringValue;
+    int intValue;
+
+    // Optional general properties.
+    if (configGetString(config, section, "Name", &stringValue)) {
+        if (stringValue[0] == '\0') {
+            return false;
+        }
+
+        strncpy(updated.name, stringValue, sizeof(updated.name) - 1);
+        updated.name[sizeof(updated.name) - 1] = '\0';
+    }
+
+    if (configGetInt(config, section, "BackgroundFrm", &intValue)) {
+        updated.backgroundFrmId = intValue;
+    }
+
+    if (configGetInt(config, section, "PanelFrm", &intValue)) {
+        updated.panelFrmId = intValue;
+    }
+
+    if (configGetInt(config, section, "LevelCount", &intValue)) {
+        if (intValue < 1 || intValue > ELEVATOR_LEVEL_MAX) {
+            return false;
+        }
+
+        updated.levelCount = intValue;
+    }
+
+    // Optional properties for each floor.
+    for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
+        char key[48];
+
+        snprintf(key, sizeof(key), "Level%dLabel", level + 1);
+
+        if (configGetString(config, section, key, &stringValue)) {
+            if (stringValue[0] == '\0') {
+                return false;
+            }
+
+            updated.levels[level].label = stringValue[0];
+        }
+
+        snprintf(key, sizeof(key), "Level%dMap", level + 1);
+
+        if (configGetString(config, section, key, &stringValue)) {
+            int map = wmMapFindIndexByLookupName(stringValue);
+
+            if (map == -1) {
+                return false;
+            }
+
+            updated.levels[level].map = map;
+        }
+
+        snprintf(key, sizeof(key), "Level%dElevation", level + 1);
+
+        if (configGetInt(config, section, key, &intValue)) {
+            updated.levels[level].elevation = intValue;
+        }
+
+        snprintf(key, sizeof(key), "Level%dTile", level + 1);
+
+        if (configGetInt(config, section, key, &intValue)) {
+            updated.levels[level].tile = intValue;
+        }
+
+        // Optional gauge position override.
+        snprintf(key, sizeof(key), "GaugePositionForLevel%d", level + 1);
+
+        if (configGetInt(config, section, key, &intValue)) {
+            updated.gaugePositionForLevel[level] = intValue;
+            updated.hasGaugePositionForLevel[level] = true;
+        }
+    }
+
+    *elevator = updated;
+
+    return true;
+}
+
 static int elevatorGenerateModId(const char* modName, const char* section)
 {
     char combined[320];
@@ -381,6 +468,26 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
 
         if (!numericSection) {
             continue;
+        }
+
+        // A LegacyId section partially overrides an existing elevator.
+        if (modName != nullptr) {
+            int legacyId;
+
+            if (configGetInt(&config, section, "LegacyId", &legacyId)) {
+                ElevatorData* elevator = nullptr;
+
+                if (legacyId >= 0) {
+                    elevator = elevatorDataFind(legacyId);
+                }
+
+                if (elevator != nullptr) {
+                    elevatorApplyDefinitionOverride(&config, section, elevator);
+                }
+
+                // LegacyId sections are overrides, never new elevators.
+                continue;
+            }
         }
 
         ElevatorData loaded;
