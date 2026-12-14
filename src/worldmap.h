@@ -317,6 +317,8 @@ const char* wmGetAreaNameById(int city);
 // Get stored message ID for area (for mod areas)
 int wmGetAreaMessageId(int city);
 
+int wmMapFindIndexByLookupName(const char* lookupName);
+
 } // namespace fallout
 
 #endif /* WORLD_MAP_H */

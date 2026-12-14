@@ -4,7 +4,6 @@
 
 #include "db.h" // for fileOpen, fileClose
 #include "xfile.h" // for File type
-#define DIR_SEPARATOR '/'
 
 #include <ctype.h>
 #include <stdlib.h>

@@ -22,6 +22,7 @@
 #include "debug.h"
 #include "display_monitor.h"
 #include "draw.h"
+#include "elevator.h"
 #include "game.h"
 #include "game_mouse.h"
 #include "game_movie.h"
@@ -1486,6 +1487,9 @@ int wmWorldMap_init()
     if (wmConfigInit() == -1) {
         return -1;
     }
+
+    // Elevator definitions need the map lookup data loaded above.
+    elevatorsLoadDefinitions();
 
     // F1 starts at Vault 13, F2 at Arroyo - but the convention is
     // the same: the game's start position is area 0's world_pos. Read it
@@ -5361,7 +5365,7 @@ static void wmMapUpdateFromConfig(MapInfo* map, Config* config, const char* sect
 }
 
 // Find a map by lookup_name, return index or -1 if not found
-static int wmMapFindIndexByLookupName(const char* lookupName)
+int wmMapFindIndexByLookupName(const char* lookupName)
 {
     for (int i = 0; i < wmMaxMapNum; i++) {
         if (wmMapInfoList[i].lookupName[0] != '\0' && strcmp(wmMapInfoList[i].lookupName, lookupName) == 0) {
