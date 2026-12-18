@@ -3251,7 +3251,7 @@ static void protoGenerateModProtoListDebug()
     }
 
     const char* header = "==============================================================================\n"
-                         "Fallout 2 FISSION - Mod Proto Report\n"
+                         "                  FISSION - MOD PROTO REPORT\n"
                          "==============================================================================\n"
                          "This report shows all mod protos loaded by the engine.\n\n"
 

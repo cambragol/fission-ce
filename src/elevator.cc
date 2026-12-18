@@ -2,7 +2,9 @@
 
 #include <ctype.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include <algorithm>
 
@@ -152,6 +154,15 @@ typedef struct ElevatorData {
     // new gauge adjustments for FISSION mods
     int gaugePositionForLevel[ELEVATOR_LEVEL_MAX];
     bool hasGaugePositionForLevel[ELEVATOR_LEVEL_MAX];
+
+    // Mod definition tracking for elevators_list.txt.
+    bool isModAdded;
+    char addedByMod[64];
+    char addedSection[32];
+
+    bool isModOverridden;
+    char lastOverrideMod[64];
+    char lastOverrideSection[32];
 } ElevatorData;
 
 static ElevatorData* gElevatorData = nullptr;
@@ -481,8 +492,17 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
                     elevator = elevatorDataFind(legacyId);
                 }
 
-                if (elevator != nullptr) {
-                    elevatorApplyDefinitionOverride(&config, section, elevator);
+                if (elevator != nullptr
+                    && elevatorApplyDefinitionOverride(&config, section, elevator)) {
+                    elevator->isModOverridden = true;
+
+                    strncpy(elevator->lastOverrideMod, modName,
+                        sizeof(elevator->lastOverrideMod) - 1);
+                    elevator->lastOverrideMod[sizeof(elevator->lastOverrideMod) - 1] = '\0';
+
+                    strncpy(elevator->lastOverrideSection, section,
+                        sizeof(elevator->lastOverrideSection) - 1);
+                    elevator->lastOverrideSection[sizeof(elevator->lastOverrideSection) - 1] = '\0';
                 }
 
                 // LegacyId sections are overrides, never new elevators.
@@ -604,6 +624,19 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
         }
 
         *elevator = loaded;
+
+        if (modName != nullptr) {
+            elevator->isModAdded = true;
+
+            strncpy(elevator->addedByMod, modName,
+                sizeof(elevator->addedByMod) - 1);
+            elevator->addedByMod[sizeof(elevator->addedByMod) - 1] = '\0';
+
+            strncpy(elevator->addedSection, section,
+                sizeof(elevator->addedSection) - 1);
+            elevator->addedSection[sizeof(elevator->addedSection) - 1] = '\0';
+        }
+
         loadedCount++;
     }
 
@@ -646,6 +679,165 @@ static void elevatorsLoadModFiles()
             break;
         }
     }
+}
+
+// Generate a report of mod-added and mod-overridden elevators.
+static void elevatorsGenerateListDebug()
+{
+    char debugPath[COMPAT_MAX_PATH];
+
+    snprintf(debugPath, sizeof(debugPath),
+        "./data%clists%celevators_list.txt",
+        DIR_SEPARATOR, DIR_SEPARATOR);
+
+    FILE* debugStream = compat_fopen(debugPath, "wt");
+
+    if (debugStream == nullptr) {
+        debugPrint("\nelevatorsGenerateListDebug: Could not create elevators_list.txt");
+        return;
+    }
+
+    int addedCount = 0;
+    int overriddenCount = 0;
+    int totalCount = 0;
+
+    for (int i = 0; i < gElevatorDataCount; i++) {
+        ElevatorData* elevator = &gElevatorData[i];
+
+        if (elevator->isModAdded || elevator->isModOverridden) {
+            totalCount++;
+        }
+
+        if (elevator->isModAdded) {
+            addedCount++;
+        }
+
+        if (elevator->isModOverridden) {
+            overriddenCount++;
+        }
+    }
+
+    fprintf(debugStream,
+        "==============================================================================\n"
+        "                    FISSION - ELEVATOR MOD DATA REPORT\n"
+        "==============================================================================\n"
+        "Mod-added and mod-overridden elevator definitions.\n"
+        "Source files: data/elevators.txt and data/elevators_<modName>.cfg\n"
+        "==============================================================================\n\n");
+
+    time_t now = time(nullptr);
+    struct tm* timeInfo = localtime(&now);
+
+    if (timeInfo != nullptr) {
+        fprintf(debugStream, "Report generated: %04d-%02d-%02d %02d:%02d:%02d\n\n",
+            timeInfo->tm_year + 1900,
+            timeInfo->tm_mon + 1,
+            timeInfo->tm_mday,
+            timeInfo->tm_hour,
+            timeInfo->tm_min,
+            timeInfo->tm_sec);
+    }
+
+    fprintf(debugStream,
+        "Total Entries: %d (Added: %d, Overridden: %d)\n\n",
+        totalCount, addedCount, overriddenCount);
+
+    if (totalCount == 0) {
+        fprintf(debugStream, "No mod-added or mod-overridden elevators found.\n");
+    }
+
+    for (int i = 0; i < gElevatorDataCount; i++) {
+        ElevatorData* elevator = &gElevatorData[i];
+
+        if (!elevator->isModAdded && !elevator->isModOverridden) {
+            continue;
+        }
+
+        fprintf(debugStream,
+            "\n==============================================================================\n");
+
+        if (elevator->isModAdded && elevator->isModOverridden) {
+            fprintf(debugStream, "             MOD-ADDED ELEVATOR (LATER OVERRIDDEN)\n");
+        } else if (elevator->isModAdded) {
+            fprintf(debugStream, "                    MOD-ADDED ELEVATOR\n");
+        } else {
+            fprintf(debugStream, "                   EXISTING ELEVATOR OVERRIDE\n");
+        }
+
+        fprintf(debugStream,
+            "==============================================================================\n");
+
+        fprintf(debugStream, "Elevator ID: %d\n", elevator->id);
+        fprintf(debugStream, "Name: %s\n", elevator->name);
+
+        if (elevator->isModAdded) {
+            fprintf(debugStream,
+                "Added by: %s [section %s]\n",
+                elevator->addedByMod,
+                elevator->addedSection);
+        }
+
+        if (elevator->isModOverridden) {
+            fprintf(debugStream,
+                "Last overridden by: %s [section %s]\n",
+                elevator->lastOverrideMod,
+                elevator->lastOverrideSection);
+        }
+
+        fprintf(debugStream, "LegacyId: %d\n", elevator->legacyId);
+
+        fprintf(debugStream,
+            "BackgroundFrm: %d, PanelFrm: %d\n",
+            elevator->backgroundFrmId,
+            elevator->panelFrmId);
+
+        fprintf(debugStream, "LevelCount: %d\n", elevator->levelCount);
+
+        for (int level = 0; level < elevator->levelCount; level++) {
+            ElevatorLevelData* floor = &elevator->levels[level];
+
+            if (floor->label != '\0') {
+                fprintf(debugStream,
+                    "  Level %d: label='%c', map=%d, elevation=%d, tile=%d",
+                    level + 1,
+                    floor->label,
+                    floor->map,
+                    floor->elevation,
+                    floor->tile);
+            } else {
+                fprintf(debugStream,
+                    "  Level %d: map=%d, elevation=%d, tile=%d",
+                    level + 1,
+                    floor->map,
+                    floor->elevation,
+                    floor->tile);
+            }
+
+            if (elevator->hasGaugePositionForLevel[level]) {
+                fprintf(debugStream,
+                    ", gauge_position=%d",
+                    elevator->gaugePositionForLevel[level]);
+            }
+
+            fprintf(debugStream, "\n");
+        }
+
+        fprintf(debugStream, "\n");
+    }
+
+    fprintf(debugStream,
+        "==============================================================================\n"
+        "NOTES:\n"
+        "- Elevator ID is the runtime ID used by FISSION.\n"
+        "- Mod-added elevator IDs are generated from the mod name and section name.\n"
+        "- Gauge positions are zero-based selector positions.\n"
+        "- Map values are map indices; see maps_list.txt for map details.\n"
+        "==============================================================================\n");
+
+    fclose(debugStream);
+
+    debugPrint("\nelevatorsGenerateListDebug: Generated elevators_list.txt with %d entries",
+        totalCount);
 }
 
 static int elevatorWindowInit(ElevatorData* elevator);
@@ -2086,6 +2278,9 @@ void elevatorsLoadDefinitions()
 
     // Load additional elevators and overrides supplied by mods.
     elevatorsLoadModFiles();
+
+    // Generate the final elevator report.
+    elevatorsGenerateListDebug();
 }
 
 } // namespace fallout

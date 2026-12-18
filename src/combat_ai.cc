@@ -909,8 +909,11 @@ static void generateAiReport()
 
     time_t now = time(nullptr);
     struct tm* t = localtime(&now);
-    fprintf(report, "AI Packets Report\n");
-    fprintf(report, "Generated: %04d-%02d-%02d %02d:%02d:%02d\n\n",
+    fprintf(report,
+        "==============================================================================\n"
+        "                    FISSION - AI PACKETS REPORT\n"
+        "==============================================================================\n\n");
+    fprintf(report, "Report Generated: %04d-%02d-%02d %02d:%02d:%02d\n\n",
         t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
         t->tm_hour, t->tm_min, t->tm_sec);
     fprintf(report, "Total packets: %d\n\n", gAiPacketsLength);

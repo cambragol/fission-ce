@@ -1494,7 +1494,7 @@ static void generateScriptsListReport(int vanillaCount, bool collisionOccurred, 
 
     // Write concise header
     const char* header = "==============================================================================\n"
-                         "Fallout 2 Fission - Scripts Asset Report\n"
+                         "                  FISSION - SCRIPTS ASSET REPORT\n"
                          "==============================================================================\n"
                          "This report shows how scripts are loaded - essential for mod debugging and\n"
                          "finding script IDs for mod development.\n\n"

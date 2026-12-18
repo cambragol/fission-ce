@@ -1472,7 +1472,7 @@ static void generateGVarReport()
 
     // Header
     const char* header = "==============================================================================\n"
-                         "Fallout 2 Fission - Global Variables (GVAR) Report\n"
+                         "                      FISSION - GLOBAL VARIABLES (GVAR) REPORT\n"
                          "==============================================================================\n"
                          "This report shows all global variables known to the engine.\n"
                          "Vanilla GVARs are loaded from data\\vault13.gam (indices 0..N-1).\n"
