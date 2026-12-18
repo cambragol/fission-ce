@@ -2,8 +2,8 @@
 
 #include <ctype.h>
 #include <stdint.h>
-#include <string.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include <algorithm>
@@ -737,7 +737,7 @@ static void elevatorsGenerateListDebug()
             timeInfo->tm_min,
             timeInfo->tm_sec);
     }
-    
+
     fprintf(debugStream,
         "Total Entries: %d (Added: %d, Overridden: %d)\n\n",
         totalCount, addedCount, overriddenCount);
