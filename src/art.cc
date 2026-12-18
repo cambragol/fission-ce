@@ -1037,7 +1037,7 @@ static void artGenerateReport()
     if (artListFile) {
         // Write concise header
         const char* header = "==============================================================================\n"
-                             "Fallout Fission - Art Asset Report\n"
+                             "                      FISSION - ART ASSET REPORT\n"
                              "==============================================================================\n"
                              "This report shows how art assets are loaded - essential for mod debugging, and\n"
                              "finding IDs for mod art assets.\n\n"
