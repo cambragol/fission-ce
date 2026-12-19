@@ -1973,7 +1973,8 @@ static int elevatorGetLevelFromKeyCode(ElevatorData* elevatorData, int keyCode)
         }
 
         // Compare the pressed key with this floor's label.
-        if (c == (char)(keyCode & 0xFF)) {
+        if (tolower((unsigned char)c)
+            == tolower((unsigned char)(keyCode & 0xFF))) {
             return index + 1;
         }
     }
