@@ -294,7 +294,7 @@ static bool elevatorApplyDefinitionOverride(
     for (int level = 0; level < ELEVATOR_LEVEL_MAX; level++) {
         char key[48];
 
-        snprintf(key, sizeof(key), "Level%dLabel", level + 1);
+        snprintf(key, sizeof(key), "Level%dKey", level + 1);
 
         if (configGetString(config, section, key, &stringValue)) {
             if (stringValue[0] == '\0') {
@@ -547,7 +547,7 @@ static int elevatorsLoadDefinitionFile(const char* filename, const char* modName
             char key[40];
             char* value;
 
-            snprintf(key, sizeof(key), "Level%dLabel", level + 1);
+            snprintf(key, sizeof(key), "Level%dKey", level + 1);
 
             if (!configGetString(&config, section, key, &value)
                 || value[0] == '\0') {
