@@ -38,7 +38,6 @@ namespace fallout {
 #define MOD_CONFIG_PREMADE_CHARACTERS_FACE_FIDS_KEY "PremadeFIDs" // requires parsing/modification
 #define MOD_CONFIG_OVERRIDE_CRITICALS_MODE_KEY "OverrideCriticalTable"
 #define MOD_CONFIG_OVERRIDE_CRITICALS_FILE_KEY "OverrideCriticalFile"
-#define MOD_CONFIG_DAMAGE_MOD_FORMULA_KEY "DamageFormula"
 #define MOD_CONFIG_STARTING_MAP_KEY "StartingMap"
 #define MOD_CONFIG_KARMA_FRMS_KEY "KarmaFRMs" // requires parsing/modification
 #define MOD_CONFIG_KARMA_POINTS_KEY "KarmaPoints" // requires parsing/modification
@@ -89,13 +88,6 @@ namespace fallout {
 #define MOD_CONFIG_BOOKS_FILE_KEY "BooksFile"
 #define MOD_CONFIG_ELEVATORS_FILE_KEY "ElevatorsFile"
 #define MOD_CONFIG_CONSOLE_OUTPUT_FILE_KEY "ConsoleOutputPath"
-
-// mods - add to mod settings?
-#define MOD_CONFIG_BURST_MOD_ENABLED_KEY "ComputeSprayMod"
-#define MOD_CONFIG_BURST_MOD_CENTER_MULTIPLIER_KEY "ComputeSpray_CenterMult"
-#define MOD_CONFIG_BURST_MOD_CENTER_DIVISOR_KEY "ComputeSpray_CenterDiv"
-#define MOD_CONFIG_BURST_MOD_TARGET_MULTIPLIER_KEY "ComputeSpray_TargetMult"
-#define MOD_CONFIG_BURST_MOD_TARGET_DIVISOR_KEY "ComputeSpray_TargetDiv"
 
 // others - scrap or add to mod settings?
 #define MOD_CONFIG_IFACE_BAR_MODE "IFACE_BAR_MODE"
@@ -155,13 +147,6 @@ namespace fallout {
 #define MOD_CONFIG_DEFAULT_ELEVATORS_FILE ""
 #define MOD_CONFIG_DEFAULT_CONSOLE_OUTPUT_FILE ""
 
-// Mods (Burst)
-#define MOD_CONFIG_DEFAULT_BURST_MOD_ENABLED 0
-#define MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_MULTIPLIER 1
-#define MOD_CONFIG_DEFAULT_BURST_MOD_CENTER_DIVISOR 3
-#define MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_MULTIPLIER 1
-#define MOD_CONFIG_DEFAULT_BURST_MOD_TARGET_DIVISOR 2
-
 #define MOD_CONFIG_DEFAULT_IFACE_BAR_MODE 1 // map extends below/under Iface bar
 #define MOD_CONFIG_DEFAULT_IFACE_BAR_WIDTH 800
 #define MOD_CONFIG_DEFAULT_IFACE_BAR_SIDE_ART 0
@@ -174,7 +159,6 @@ namespace fallout {
 #define MOD_CONFIG_DEFAULT_PLASTIC_EXPLOSIVE_MAX_DAMAGE 80
 #define MOD_CONFIG_DEFAULT_CITY_REPUTATION_LIST ""
 #define MOD_CONFIG_DEFAULT_UNARMED_FILE ""
-#define MOD_CONFIG_DEFAULT_DAMAGE_MOD_FORMULA 0
 #define MOD_CONFIG_DEFAULT_BONUS_HTH_DAMAGE_FIX 1
 
 // Skill FRM overrides
