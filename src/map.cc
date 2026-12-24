@@ -1358,7 +1358,7 @@ static int mapLoad(File* stream)
     }
 
     error = "Invalid map version";
-    if (gMapHeader.version != 19 && gMapHeader.version != 20) {
+    if (gMapHeader.version != 19 && gMapHeader.version != 20 && gMapHeader.version != 21) {
         goto err;
     }
 
@@ -1899,23 +1899,27 @@ static int _map_save_file(File* stream)
 
     scriptsDisable();
 
-    for (int elevation = 0; elevation < ELEVATION_COUNT; elevation++) {
-        int tile;
-        for (tile = 0; tile < SQUARE_GRID_SIZE; tile++) {
-            int fid;
+    bool hasExtendedTileArt = false;
 
-            fid = buildFid(OBJ_TYPE_TILE, _square[elevation]->field_0[tile] & 0xFFF, 0, 0, 0);
-            if (fid != buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0)) {
-                break;
+    for (int elevation = 0; elevation < ELEVATION_COUNT; elevation++) {
+        bool hasNonDefaultTile = false;
+        for (int tile = 0; tile < SQUARE_GRID_SIZE; tile++) {
+            const unsigned int square = (unsigned int)_square[elevation]->field_0[tile];
+            const unsigned short floorWord = (unsigned short)(square & 0xFFFF);
+            const unsigned short roofWord = (unsigned short)(square >> 16);
+
+            if ((floorWord & TILE_WORD_EXTENDED_ART_FLAG) != 0
+                || (roofWord & TILE_WORD_EXTENDED_ART_FLAG) != 0) {
+                hasExtendedTileArt = true;
             }
 
-            fid = buildFid(OBJ_TYPE_TILE, (_square[elevation]->field_0[tile] >> 16) & 0xFFF, 0, 0, 0);
-            if (fid != buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0)) {
-                break;
+            if (tileWordGetArtIndex(floorWord) != 1
+                || tileWordGetArtIndex(roofWord) != 1) {
+                hasNonDefaultTile = true;
             }
         }
 
-        if (tile == SQUARE_GRID_SIZE) {
+        if (!hasNonDefaultTile) {
             Object* object = objectFindFirstAtElevation(elevation);
             if (object != nullptr) {
                 // TODO: Implementation is slightly different, check in debugger.
@@ -1935,6 +1939,11 @@ static int _map_save_file(File* stream)
             gMapHeader.flags &= ~_map_data_elev_flags[elevation];
         }
     }
+
+    // Version 21 marks maps that use extended floor/roof art indices.
+    // Older FISSION builds reject this version instead of rendering the
+    // extended tile words as ordinary 12-bit indices.
+    gMapHeader.version = hasExtendedTileArt ? 21 : 20;
 
     gMapHeader.localVariablesCount = gMapLocalVarsLength;
     gMapHeader.globalVariablesCount = gMapGlobalVarsLength;
@@ -2473,17 +2482,14 @@ static void _square_reset()
             for (int x = 0; x < SQUARE_GRID_WIDTH; x++) {
                 // TODO: Strange math, initially right, but need to figure it out and
                 // check subsequent calls.
-                int fid = *p;
-                fid &= ~0xFFFF;
-                *p = (((buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0) & 0xFFF) | (((fid >> 16) & 0xF000) >> 12)) << 16) | (fid & 0xFFFF);
+                unsigned int square = (unsigned int)*p;
+                unsigned short roofWord = (unsigned short)(square >> 16);
+                unsigned short floorWord = (unsigned short)(square & 0xFFFF);
 
-                fid = *p;
-                int tileFlags = (fid & 0xF000) >> 12;
-                int updatedLowerTile = (buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0) & 0xFFF) | tileFlags;
+                roofWord = tileWordSetArtIndex(roofWord, 1);
+                floorWord = tileWordSetArtIndex(floorWord, 1);
 
-                fid &= ~0xFFFF;
-
-                *p = updatedLowerTile | ((fid >> 16) << 16);
+                *p = ((unsigned int)roofWord << 16) | floorWord;
 
                 p++;
             }

@@ -1220,10 +1220,10 @@ void tileRenderRoofsInRect(Rect* rect, int elevation)
     for (int y = minY; y <= maxY; y++) {
         for (int x = minX; x <= maxX; x++) {
             int squareTile = baseSquareTile + x;
-            int frmId = gTileSquares[elevation]->field_0[squareTile];
-            frmId >>= 16;
-            if ((((frmId & 0xF000) >> 12) & 0x01) == 0) {
-                int fid = buildFid(OBJ_TYPE_TILE, frmId & 0xFFF, 0, 0, 0);
+            const unsigned int square = (unsigned int)gTileSquares[elevation]->field_0[squareTile];
+            const unsigned short roofWord = (unsigned short)(square >> 16);
+            if ((roofWord & 0x1000) == 0) {
+                int fid = buildFid(OBJ_TYPE_TILE, tileWordGetArtIndex(roofWord), 0, 0, 0);
                 if (fid != buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0)) {
                     int screenX;
                     int screenY;
@@ -1252,18 +1252,20 @@ static void roof_fill_off_process_task(std::stack<roof_fill_task>& tasks_stack, 
     int squareTile = gTileSquares[elevation]->field_0[squareTileIndex];
     int roof = (squareTile >> 16) & 0xFFFF;
 
-    int id = roof & 0xFFF;
+    const unsigned short roofWord = (unsigned short)roof;
+    const int id = tileWordGetArtIndex(roofWord);
     if (buildFid(OBJ_TYPE_TILE, id, 0, 0, 0) != buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0)) {
-        int flag = (roof & 0xF000) >> 12;
+        int flag = (roofWord & TILE_WORD_FLAGS_MASK) >> 12;
 
         if (on ? ((flag & 0x01) != 0) : ((flag & 0x03) == 0)) {
+            unsigned short updatedRoofWord = roofWord;
             if (on) {
-                flag &= ~0x01;
+                updatedRoofWord &= (unsigned short)~0x1000;
             } else {
-                flag |= 0x01;
+                updatedRoofWord |= 0x1000;
             }
 
-            gTileSquares[elevation]->field_0[squareTileIndex] = (squareTile & 0xFFFF) | (((flag << 12) | id) << 16);
+            gTileSquares[elevation]->field_0[squareTileIndex] = (squareTile & 0xFFFF) | ((int)updatedRoofWord << 16);
 
             roof_fill_push_task_if_in_bounds(tasks_stack, x - 1, y);
             roof_fill_push_task_if_in_bounds(tasks_stack, x + 1, y);
@@ -1424,12 +1426,12 @@ void tileRenderFloorsInRect(Rect* rect, int elevation)
     for (int y = minY; y <= maxY; y++) {
         for (int x = minX; x <= maxX; x++) {
             int squareTile = baseSquareTile + x;
-            int frmId = gTileSquares[elevation]->field_0[squareTile];
-            if ((((frmId & 0xF000) >> 12) & 0x01) == 0) {
+            const unsigned short floorWord = (unsigned short)gTileSquares[elevation]->field_0[squareTile];
+            if ((floorWord & 0x1000) == 0) {
                 int tileScreenX;
                 int tileScreenY;
                 squareTileToScreenXY(squareTile, &tileScreenX, &tileScreenY, elevation);
-                int fid = buildFid(OBJ_TYPE_TILE, frmId & 0xFFF, 0, 0, 0);
+                int fid = buildFid(OBJ_TYPE_TILE, tileWordGetArtIndex(floorWord), 0, 0, 0);
                 tileRenderFloor(fid, tileScreenX, tileScreenY, rect);
             }
         }
@@ -1452,11 +1454,12 @@ bool _square_roof_intersect(int x, int y, int elevation)
 
     TileData* ptr = gTileSquares[elevation];
     int idx = gSquareGridWidth * tileY + tileX;
-    int upper = ptr->field_0[gSquareGridWidth * tileY + tileX] >> 16;
-    int fid = buildFid(OBJ_TYPE_TILE, upper & 0xFFF, 0, 0, 0);
+    const unsigned int square = (unsigned int)ptr->field_0[gSquareGridWidth * tileY + tileX];
+    unsigned short upper = (unsigned short)(square >> 16);
+    int fid = buildFid(OBJ_TYPE_TILE, tileWordGetArtIndex(upper), 0, 0, 0);
     if (fid != buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0)) {
         if ((((upper & 0xF000) >> 12) & 1) == 0) {
-            int fid = buildFid(OBJ_TYPE_TILE, upper & 0xFFF, 0, 0, 0);
+            int fid = buildFid(OBJ_TYPE_TILE, tileWordGetArtIndex(upper), 0, 0, 0);
             CacheEntry* handle;
             Art* art = artLock(fid, &handle);
             if (art != nullptr) {

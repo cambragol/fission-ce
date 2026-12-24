@@ -10,6 +10,35 @@ namespace fallout {
 #define TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS 0x02
 #define TILE_SET_CENTER_FLAG_IGNORE_STENCIL 0x04
 
+// A MAP floor/roof tile word is 16 bits: bits 0-11 store the art index,
+// bits 12-14 retain the existing tile flags, and bit 15 marks an extended
+// FISSION art index. Extended indices store (index - 4096) in bits 0-11.
+#define TILE_WORD_ART_INDEX_MASK 0x0FFF
+#define TILE_WORD_FLAGS_MASK 0x7000
+#define TILE_WORD_EXTENDED_ART_FLAG 0x8000
+#define TILE_EXTENDED_ART_BASE 4096
+#define TILE_EXTENDED_ART_LIMIT 8192
+
+static inline int tileWordGetArtIndex(unsigned short tileWord)
+{
+    return (tileWord & TILE_WORD_ART_INDEX_MASK)
+        + ((tileWord & TILE_WORD_EXTENDED_ART_FLAG) != 0 ? TILE_EXTENDED_ART_BASE : 0);
+}
+
+static inline unsigned short tileWordSetArtIndex(unsigned short tileWord, int artIndex)
+{
+    if (artIndex < 0 || artIndex >= TILE_EXTENDED_ART_LIMIT) {
+        return tileWord;
+    }
+
+    unsigned short result = tileWord & TILE_WORD_FLAGS_MASK;
+    result |= (unsigned short)(artIndex & TILE_WORD_ART_INDEX_MASK);
+    if (artIndex >= TILE_EXTENDED_ART_BASE) {
+        result |= TILE_WORD_EXTENDED_ART_FLAG;
+    }
+    return result;
+}
+
 typedef void(TileWindowRefreshProc)(Rect* rect);
 typedef void(TileWindowRefreshElevationProc)(Rect* rect, int elevation);
 
