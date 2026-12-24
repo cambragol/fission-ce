@@ -2523,7 +2523,6 @@ static bool pid_is_modded(int pid)
     return (pid & 0xFFFFFF) >= MOD_PROTO_START;
 }
 
-
 /**
  * @brief Generates a stable PID for a mod proto.
  *

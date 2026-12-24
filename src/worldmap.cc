@@ -1342,7 +1342,6 @@ const char* wmGetAreaModName(int areaIndex)
     return gAreaModNames[areaIndex];
 }
 
-
 // Generate a unique namespace for each mod file
 static uint32_t wmGetModNamespace(const char* filename)
 {
@@ -4070,7 +4069,6 @@ static int wmAreaSlotInit(CityInfo* area)
 
     return 0;
 }
-
 
 // Generate a unique namespace for each area mod file
 static uint32_t wmAreaGetModNamespace(const char* filename)
