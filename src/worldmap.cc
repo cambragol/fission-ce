@@ -29,6 +29,7 @@
 #include "game_sound.h"
 #include "game_vars.h"
 #include "game_version.h"
+#include "hash.h"
 #include "input.h"
 #include "interface.h"
 #include "item.h"
@@ -1341,18 +1342,6 @@ const char* wmGetAreaModName(int areaIndex)
     return gAreaModNames[areaIndex];
 }
 
-// Hash function for consistent mapping
-static uint32_t wmHashString(const char* str)
-{
-    // DJB2 hash algorithm - consistent across systems
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        c = tolower(c);
-        hash = ((hash << 5) + hash) + c; // hash * 33 + c
-    }
-    return hash;
-}
 
 // Generate a unique namespace for each mod file
 static uint32_t wmGetModNamespace(const char* filename)
@@ -1369,7 +1358,7 @@ static uint32_t wmGetModNamespace(const char* filename)
     char* dot = strrchr(baseName, '.');
     if (dot) *dot = '\0';
 
-    return wmHashString(baseName);
+    return fission_hash_string_ci(baseName);
 }
 
 // Calculate consistent slot for a map within a mod namespace
@@ -1380,7 +1369,7 @@ static uint16_t wmCalculateModMapSlot(const char* lookupName, uint32_t modNamesp
     char combinedKey[256];
     snprintf(combinedKey, sizeof(combinedKey), "%s|%u|%d", lookupName, modNamespace, mapIndexInMod);
 
-    uint32_t hash = wmHashString(combinedKey);
+    uint32_t hash = fission_hash_string_ci(combinedKey);
     uint16_t slot = MOD_MAP_START + (hash % (MOD_MAP_MAX - MOD_MAP_START));
 
     return slot;
@@ -1391,7 +1380,7 @@ static uint16_t wmCalculateEncounterTableSlot(const char* lookupName, uint32_t m
 {
     char combinedKey[256];
     snprintf(combinedKey, sizeof(combinedKey), "%s|%u|%d", lookupName, modNamespace, localIndex);
-    uint32_t hash = wmHashString(combinedKey);
+    uint32_t hash = fission_hash_string_ci(combinedKey);
     return MOD_ENCOUNTER_TABLE_START + (hash % (TOTAL_ENCOUNTER_TABLE_MAX - MOD_ENCOUNTER_TABLE_START));
 }
 
@@ -1400,7 +1389,7 @@ static uint16_t wmCalculateNamedEncounterSlot(const char* name, uint32_t modName
 {
     char combinedKey[256];
     snprintf(combinedKey, sizeof(combinedKey), "%s|%u|%d", name, modNamespace, localIndex);
-    uint32_t hash = wmHashString(combinedKey);
+    uint32_t hash = fission_hash_string_ci(combinedKey);
     return MOD_NAMED_ENCOUNTER_START + (hash % (TOTAL_NAMED_ENCOUNTER_MAX - MOD_NAMED_ENCOUNTER_START));
 }
 
@@ -1643,18 +1632,6 @@ static int wmGenDataReset()
     wmForceEncounterFlags = 0;
 
     return 0;
-}
-
-// Hash function for mod map slot allocation
-static uint16_t wmHashLookupName(const char* lookupName)
-{
-    uint32_t hash = 0;
-    const char* p = lookupName;
-    while (*p) {
-        hash = (hash * 31) + (uint8_t)(*p);
-        p++;
-    }
-    return MOD_MAP_START + (hash % (MOD_MAP_MAX - MOD_MAP_START));
 }
 
 static void wmBlitCityLabel(FrmImage& labelFrm, CityInfo* city,
@@ -3078,7 +3055,7 @@ static int wmLazyLoadNamedEncounter(const char* name)
             // Deterministic slot using name + namespace (no local index)
             char combinedKey[256];
             snprintf(combinedKey, sizeof(combinedKey), "%s|%u", name, modNamespace);
-            uint32_t hash = wmHashString(combinedKey);
+            uint32_t hash = fission_hash_string_ci(combinedKey);
             uint16_t targetSlot = MOD_NAMED_ENCOUNTER_START + (hash % (TOTAL_NAMED_ENCOUNTER_MAX - MOD_NAMED_ENCOUNTER_START));
 
             // Collision check
@@ -4094,18 +4071,6 @@ static int wmAreaSlotInit(CityInfo* area)
     return 0;
 }
 
-// Hash function for area allocation (similar to maps)
-static uint32_t wmAreaHashString(const char* str)
-{
-    // DJB2 hash algorithm - consistent across systems
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        c = tolower(c);
-        hash = ((hash << 5) + hash) + c; // hash * 33 + c
-    }
-    return hash;
-}
 
 // Generate a unique namespace for each area mod file
 static uint32_t wmAreaGetModNamespace(const char* filename)
@@ -4122,7 +4087,7 @@ static uint32_t wmAreaGetModNamespace(const char* filename)
     char* dot = strrchr(baseName, '.');
     if (dot) *dot = '\0';
 
-    return wmAreaHashString(baseName);
+    return fission_hash_string_ci(baseName);
 }
 
 // Calculate consistent slot for an area within a mod namespace
@@ -4132,7 +4097,7 @@ static uint16_t wmAreaCalculateModSlot(const char* areaName, uint32_t modNamespa
     char combinedKey[256];
     snprintf(combinedKey, sizeof(combinedKey), "%s|%u|%d", areaName, modNamespace, areaIndexInMod);
 
-    uint32_t hash = wmAreaHashString(combinedKey);
+    uint32_t hash = fission_hash_string_ci(combinedKey);
 
     // Map to mod range with good distribution
     uint16_t slot = MOD_AREA_START + (hash % (MOD_AREA_MAX - MOD_AREA_START));

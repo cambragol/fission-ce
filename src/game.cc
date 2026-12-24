@@ -31,6 +31,7 @@
 #include "game_movie.h"
 #include "game_sound.h"
 #include "game_version.h"
+#include "hash.h"
 #include "input.h"
 #include "interface.h"
 #include "inventory.h"
@@ -1023,17 +1024,6 @@ int gameHandleKey(int eventCode, bool isInCombatMode)
     return 0;
 }
 
-// same as proto_hash_string - later try to consolidate to single hash function
-static uint32_t gvar_hash_string(const char* str)
-{
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        hash = ((hash << 5) + hash) + c; // hash * 33 + c
-    }
-    return hash;
-}
-
 // Combine mod name and symbol into a stable hash, with normalization
 static uint32_t hashModString(const char* modName, const char* symbol)
 {
@@ -1056,7 +1046,7 @@ static uint32_t hashModString(const char* modName, const char* symbol)
     }
     *dst = '\0';
 
-    return gvar_hash_string(normalized);
+    return fission_hash_string_ci(normalized);
 }
 
 // Parse a line from a gvar definition file (vault13.gam format - handles vanilla and mod (gvar_xxx.txt) formats)
@@ -1950,7 +1940,7 @@ static bool isCanonicalMasterDat(long fileSize, FalloutVersion version)
     }
 
     // Unknown version, or a DAT2 that does not match any frozen release:
-    // treat as a mod/TC. Safe default — fission becomes the fallback base
+    // treat as a mod/TC. Safe default ï¿½ fission becomes the fallback base
     // and the master's own assets win.
     return false;
 }
@@ -2024,8 +2014,8 @@ static int gameDbInit()
     // Step 3: open fission.dat.
     //
     // fission.dat is a DAT2 archive, but opening it will NOT flip the
-    // version back to Fallout 2 — falloutVersionSet() refuses
-    // F1 -> F2 transitions — so F1 detection survives.
+    // version back to Fallout 2 ï¿½ falloutVersionSet() refuses
+    // F1 -> F2 transitions ï¿½ so F1 detection survives.
     //
     // After this, the xbase stack top-to-bottom is:
     //     fission.dat, master_patch, master.dat

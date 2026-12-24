@@ -23,6 +23,7 @@
 #include "game_vars.h"
 #include "game_version.h"
 #include "geometry.h"
+#include "hash.h"
 #include "input.h"
 #include "interface.h"
 #include "kb.h"
@@ -867,24 +868,12 @@ static int findCityIndexInSortlist(int cityIndex, int elevation)
     return 0; // Default to first item
 }
 
-// Hash function for mod quest slot allocation (DJB2 hash)
-static uint32_t questHashString(const char* str)
-{
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        c = tolower(c);
-        hash = ((hash << 5) + hash) + c; // hash * 33 + c
-    }
-    return hash;
-}
-
 // Calculate consistent slot for a mod quest
 static uint16_t questCalculateModSlot(const char* mod_name, int offset)
 {
     char combinedKey[256];
     snprintf(combinedKey, sizeof(combinedKey), "%s:%d", mod_name, offset);
-    uint32_t hash = questHashString(combinedKey);
+    uint32_t hash = fission_hash_string_ci(combinedKey);
     uint16_t slot = MOD_QUEST_START + (hash % (MOD_QUEST_MAX - MOD_QUEST_START));
     return slot;
 }
@@ -903,7 +892,7 @@ static uint32_t questGetModNamespace(const char* filename)
     char* dot = strrchr(baseName, '.');
     if (dot) *dot = '\0';
 
-    return questHashString(baseName);
+    return fission_hash_string_ci(baseName);
 }
 
 // Parse a single quest line from quests.txt format

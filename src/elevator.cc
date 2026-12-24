@@ -17,6 +17,7 @@
 #include "game_sound.h"
 #include "game_version.h"
 #include "geometry.h"
+#include "hash.h"
 #include "input.h"
 #include "interface.h"
 #include "kb.h"
@@ -345,13 +346,10 @@ static bool elevatorApplyDefinitionOverride(
 static int elevatorGenerateModId(const char* modName, const char* section)
 {
     char combined[320];
-    uint32_t hash = 5381;
 
     snprintf(combined, sizeof(combined), "%s:%s", modName, section);
 
-    for (const unsigned char* p = (const unsigned char*)combined; *p != '\0'; p++) {
-        hash = ((hash << 5) + hash) + (uint32_t)tolower(*p);
-    }
+    uint32_t hash = fission_hash_string_ci(combined);
 
     // Keep mod IDs positive and separate from the original vanilla IDs.
     return (int)(0x40000000u | (hash & 0x3FFFFFFFu));

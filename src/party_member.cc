@@ -23,6 +23,7 @@
 #include "game_dialog.h"
 #include "game_version.h"
 #include "item.h"
+#include "hash.h"
 #include "loadsave.h"
 #include "map.h"
 #include "memory.h"
@@ -154,17 +155,6 @@ static std::unordered_map<uint32_t, PartyMemberLevelUpInfo> gModPartyMemberLevel
 // Marker for save game extension
 #define MOD_DATA_MARKER 0xDEADBEEF
 
-// djb2 hash (same as used elsewhere)
-static uint32_t party_hash_string(const char* str)
-{
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        hash = ((hash << 5) + hash) + c;
-    }
-    return hash;
-}
-
 // Combine mod name and section name into a stable hash, with normalization
 static uint32_t hashModPartyString(const char* modName, const char* sectionName)
 {
@@ -185,7 +175,7 @@ static uint32_t hashModPartyString(const char* modName, const char* sectionName)
     }
     *dst = '\0';
 
-    return party_hash_string(normalized);
+    return fission_hash_string_ci(normalized);
 }
 
 // Extract mod name from filename like "party_MyMod.txt"
