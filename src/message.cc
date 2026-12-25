@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include "debug.h"
+#include "hash.h"
 #include "memory.h"
 #include "mod_config.h"
 #include "platform_compat.h"
@@ -68,7 +69,6 @@ const int gModBlockRangesCount = sizeof(gModBlockRanges) / sizeof(gModBlockRange
 // Extends message loading to support mod message files (messages_*.txt)
 // Mod message IDs use range 0x8000-0xFFFF (32768-65535).
 
-static uint32_t stable_hash(const char* str);
 void generateMessageReport(MessageList* messageList, const char* msg_type);
 
 // 0x50B79C
@@ -752,25 +752,6 @@ void messageListFilterGenderWords(MessageList* messageList, int gender)
     }
 }
 
-/**
- * Case-insensitive DJB2 hash function for generating stable message IDs.
- * Ensures consistent IDs across different systems and runs.
- *
- * @param str Input string to hash
- * @return 32-bit hash value
- */
-static uint32_t stable_hash(const char* str)
-{
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        // Convert to lowercase for case-insensitive hashing
-        c = tolower(c);
-        hash = ((hash << 5) + hash) + c; // hash * 33 + c
-    }
-    return hash;
-}
-
 uint32_t generate_mod_block_base_id(int listId, const char* mod_name, const char* block_key)
 {
     // Find the range for the requested listId
@@ -800,7 +781,7 @@ uint32_t generate_mod_block_base_id(int listId, const char* mod_name, const char
     snprintf(composite_key, sizeof(composite_key), "%s:%s", mod_name, block_key);
 
     // Get a stable hash (case-insensitive DJB2)
-    uint32_t hash = stable_hash(composite_key);
+    uint32_t hash = fission_hash_string_ci(composite_key);
 
     // Map hash to a block index
     uint32_t block_index = hash % block_count;

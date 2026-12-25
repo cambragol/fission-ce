@@ -18,6 +18,7 @@
 #include "game_content.h"
 #include "game_movie.h"
 #include "game_version.h"
+#include "hash.h"
 #include "interface.h"
 #include "map.h"
 #include "memory.h"
@@ -51,7 +52,6 @@ static int _proto_new_id(int type);
 // Mod PIDs use range 0x0000C8-0xFFFFFF (lower 24 bits).
 
 static bool pid_is_modded(int pid);
-static uint32_t proto_hash_string(const char* str);
 static int generate_mod_proto_pid(const char* mod_name, const char* proto_name, int proto_type);
 
 // Registry management
@@ -2524,26 +2524,6 @@ static bool pid_is_modded(int pid)
 }
 
 /**
- * @brief String hash function for stable PID generation.
- *
- * Uses the DJB2 hash algorithm (multiply by 33) to generate stable
- * hashes from mod/proto names. Case-insensitive.
- *
- * @param str The string to hash.
- * @return 32-bit hash value.
- */
-static uint32_t proto_hash_string(const char* str)
-{
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        c = tolower(c);
-        hash = ((hash << 5) + hash) + c; // hash * 33 + c
-    }
-    return hash;
-}
-
-/**
  * @brief Generates a stable PID for a mod proto.
  *
  * Creates a PID in the mod range (0x800000-0xFFFFFF) based on a hash of
@@ -2559,7 +2539,7 @@ static int generate_mod_proto_pid(const char* mod_name, const char* proto_name, 
     char composite_key[256];
     snprintf(composite_key, sizeof(composite_key), "%s:%s", mod_name, proto_name);
 
-    uint32_t hash = proto_hash_string(composite_key);
+    uint32_t hash = fission_hash_string_ci(composite_key);
 
     // Generate PID in mod range: type<<24 | (MOD_PROTO_START + hash_within_range)
     uint32_t index = MOD_PROTO_START + (hash % (MOD_PROTO_MAX - MOD_PROTO_START + 1));

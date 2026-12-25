@@ -16,6 +16,7 @@
 #include "game.h"
 #include "game_sound.h"
 #include "game_version.h"
+#include "hash.h"
 #include "input.h"
 #include "interface.h"
 #include "item.h"
@@ -325,17 +326,6 @@ static bool gUsedPacketNum[MAX_PACKET_NUM] = { false };
 static bool gAiCollisionOccurred = false;
 static char gAiCollisionDetails[MAX_PACKET_NUM][256] = { { 0 } };
 
-// djb2 hash (same as other hashes)
-static uint32_t ai_hash_string(const char* str)
-{
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        hash = ((hash << 5) + hash) + c;
-    }
-    return hash;
-}
-
 // Combine mod name and section name into a stable hash, with normalization
 static uint32_t hashModAiString(const char* modName, const char* sectionName)
 {
@@ -356,7 +346,7 @@ static uint32_t hashModAiString(const char* modName, const char* sectionName)
     }
     *dst = '\0';
 
-    return ai_hash_string(normalized);
+    return fission_hash_string_ci(normalized);
 }
 
 // Extract mod name from filename like "ai_MyMod.txt"
