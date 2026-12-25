@@ -2629,7 +2629,7 @@ static int wmParseEncounterFromConfigSection(Config* config, const char* section
 
         snprintf(key, sizeof(key), "type_%02d", outEncounter->entriesLength);
         if (!configGetString(config, sectionName, key, &string)) {
-            // All entries parsed � now apply team setting if present
+            // All entries parsed - now apply team setting if present
             int team;
             configGetInt(config, sectionName, "team_num", &team);
             for (int i = 0; i < outEncounter->entriesLength; i++) {
@@ -3048,7 +3048,7 @@ static int wmLazyLoadNamedEncounter(const char* name)
         // Check if section exists by looking for type_00
         char* test;
         if (configGetString(&config, sectionName, "type_00", &test)) {
-            // Found it � load into a deterministic mod slot
+            // Found it - load into a deterministic mod slot
             uint32_t modNamespace = wmGetModNamespace(fullPath);
 
             // Deterministic slot using name + namespace (no local index)
@@ -3272,7 +3272,7 @@ static int wmParseFindSubEncTypeMatch(char* str, int* valuePtr)
         }
     }
 
-    // Not found � it must be a vanilla encounter defined in the main worldmap.txt.
+    // Not found - it must be a vanilla encounter defined in the main worldmap.txt.
     // wmReadEncBaseType will load it from the main file and add it to the fixed array.
     int slot;
     if (wmReadEncBaseType(str, &slot) == 0) {
@@ -3283,7 +3283,7 @@ static int wmParseFindSubEncTypeMatch(char* str, int* valuePtr)
         return 0;
     }
 
-    // Still not found � try lazy loading from mod files
+    // Still not found - try lazy loading from mod files
     slot = wmLazyLoadNamedEncounter(str);
     if (slot != -1) {
         *valuePtr = slot;
@@ -3318,7 +3318,7 @@ static int wmReadEncBaseType(char* name, int* valuePtr)
     snprintf(section, sizeof(section), "Encounter: %s", name);
     char* testString;
     if (!configGetString(pConfigCfg, section, "type_00", &testString)) {
-        return -1; // Section doesn't exist � do NOT allocate a slot
+        return -1; // Section doesn't exist - do NOT allocate a slot
     }
 
     // Now give it a slot
@@ -6043,7 +6043,7 @@ int wmMapMarkMapEntranceState(int mapIdx, int elevation, int state)
 // exist in the dead map.
 //
 // Area indices are F1's TOWN_* order, which the F1 conversion preserves
-// in city.txt � see f1CityXgvar above for the authoritative list.
+// in city.txt - see f1CityXgvar above for the authoritative list.
 static int wmF1ApplyDestroyedMapOverride(int areaIdx, int mapIdx,
     int* elevationPtr, int* tilePtr, int* rotationPtr)
 {

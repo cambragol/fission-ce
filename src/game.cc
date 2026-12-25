@@ -1940,7 +1940,7 @@ static bool isCanonicalMasterDat(long fileSize, FalloutVersion version)
     }
 
     // Unknown version, or a DAT2 that does not match any frozen release:
-    // treat as a mod/TC. Safe default � fission becomes the fallback base
+    // treat as a mod/TC. Safe default fission becomes the fallback base
     // and the master's own assets win.
     return false;
 }
@@ -2014,8 +2014,8 @@ static int gameDbInit()
     // Step 3: open fission.dat.
     //
     // fission.dat is a DAT2 archive, but opening it will NOT flip the
-    // version back to Fallout 2 � falloutVersionSet() refuses
-    // F1 -> F2 transitions � so F1 detection survives.
+    // version back to Fallout 2 - falloutVersionSet() refuses
+    // F1 -> F2 transitions - so F1 detection survives.
     //
     // After this, the xbase stack top-to-bottom is:
     //     fission.dat, master_patch, master.dat
