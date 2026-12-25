@@ -2723,7 +2723,8 @@ static void _exit_inventory(bool shouldEnableIso)
 
     windowDestroy(gInventoryWindow);
 
-    _gmouse_enable();
+    //_gmouse_enable();
+    gameMouseSetCursor(MOUSE_CURSOR_NONE);
     touch_set_touchscreen_mode(false);
     touch_set_pan_mode(false);
 
@@ -7487,7 +7488,7 @@ static void inventoryWindowOpenContextMenu(int keyCode, int inventoryWindowType)
         // Use the original unload function to create the ammo object.
         Object* ammo = weaponUnload(item);
         if (ammo == nullptr) {
-            // No ammo to unload – optionally play a sound.
+            // No ammo to unload - optionally play a sound.
             break;
         }
 
