@@ -2723,7 +2723,7 @@ static void _exit_inventory(bool shouldEnableIso)
 
     windowDestroy(gInventoryWindow);
 
-    if (gIsTradeWindow){
+    if (gIsTradeWindow) {
         inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);
     } else {
         _gmouse_enable();
