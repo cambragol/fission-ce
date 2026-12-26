@@ -354,45 +354,51 @@ void preferencesWriteDefaultOffsetsToConfig(bool isWidescreen, const Preferences
     }
 }
 
+// Large play area: 70% of the screen, or 1100 wide (for Multidex), never bigger than the screen
+float getLargePlayAreaScale(int screenWidth)
+{
+    return std::min(1.0f, std::max(0.7f, 1100.0f / screenWidth));
+}
+
+void setPlayAreaSize(int playArea)
+{
+    SDL_DisplayMode dm;
+    int displayIndex = 0; // Primary display
+
+    switch (playArea) {
+    case 0: // Original
+        settings.graphics.game_width = 640;
+        settings.graphics.game_height = 480;
+        break;
+    case 2: // Large - 70% of screen size
+    case 3: // Massive - Full screen size
+        // Desktop mode, so we don't read back a mode the game itself has set
+        if (SDL_GetDesktopDisplayMode(displayIndex, &dm) == 0) {
+            float scale = 1.0f;
+            if (playArea == 2) {
+                scale = getLargePlayAreaScale(dm.w);
+            }
+
+            settings.graphics.game_width = (int)roundf(dm.w * scale);
+            settings.graphics.game_height = (int)roundf(dm.h * scale);
+        } else {
+            // Fallback if SDL query fails
+            settings.graphics.game_width = (playArea == 2) ? 1280 : 1920;
+            settings.graphics.game_height = (playArea == 2) ? 720 : 1080;
+        }
+        break;
+    case 1: // Default
+    default:
+        settings.graphics.game_width = 800;
+        settings.graphics.game_height = 500;
+        break;
+    }
+}
+
 void applyPlayAreaResolution()
 {
     if (GameMode::isInGameMode(GameMode::kPreferences)) { // only apply play area settings when in preference screen (otherwise get graphics bug)
-        SDL_DisplayMode dm;
-        int displayIndex = 0; // Primary display
-
-        switch (gPreferencesPlayArea1) {
-        case 0: // Original
-            settings.graphics.game_width = 640;
-            settings.graphics.game_height = 480;
-            break;
-        case 1: // Default
-            settings.graphics.game_width = 800;
-            settings.graphics.game_height = 500;
-            break;
-        case 2: // Large - 70% of screen size
-        case 3: // Massive - Full screen size
-            if (SDL_GetCurrentDisplayMode(displayIndex, &dm) == 0) {
-                if (gPreferencesPlayArea1 == 2) {
-                    // 70% or 1100, whichever is greater, so Multidex Interface can be used for Large playarea and above
-                    float scale = std::max(0.7f, 1100.0f / dm.w);
-
-                    settings.graphics.game_width = (int)roundf(dm.w * scale);
-                    settings.graphics.game_height = (int)roundf(dm.h * scale);
-                } else {
-                    settings.graphics.game_width = dm.w;
-                    settings.graphics.game_height = dm.h;
-                }
-            } else {
-                // Fallback if SDL query fails
-                settings.graphics.game_width = (gPreferencesPlayArea1 == 2) ? 1280 : 1920;
-                settings.graphics.game_height = (gPreferencesPlayArea1 == 2) ? 720 : 1080;
-            }
-            break;
-        default: // Fallback
-            settings.graphics.game_width = 800;
-            settings.graphics.game_height = 500;
-            break;
-        }
+        setPlayAreaSize(gPreferencesPlayArea1);
     }
 }
 
