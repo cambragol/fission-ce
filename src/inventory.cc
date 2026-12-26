@@ -2723,8 +2723,12 @@ static void _exit_inventory(bool shouldEnableIso)
 
     windowDestroy(gInventoryWindow);
 
-    //_gmouse_enable();
-    gameMouseSetCursor(MOUSE_CURSOR_NONE);
+    if (gIsTradeWindow){
+        inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);
+    } else {
+        _gmouse_enable();
+    }
+
     touch_set_touchscreen_mode(false);
     touch_set_pan_mode(false);
 
