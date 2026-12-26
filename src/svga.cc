@@ -12,6 +12,7 @@
 #include "memory.h"
 #include "mod_config.h"
 #include "mouse.h"
+#include "preferences.h"
 #include "scan_unimplemented.h"
 #include "settings.h"
 #include "win32.h"
@@ -165,6 +166,15 @@ void updateMouseModeForCurrentState()
 int _GNW95_init_mode_ex(int width, int height, int bpp)
 {
     bool fullscreen = true;
+
+    // Large and Massive depend on the screen size, which may have changed since
+    // the setting was saved. SDL video must be up before we can ask for it.
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO) == 0) {
+        int playArea = settings.graphics.play_area;
+        if (playArea == 2 || playArea == 3) {
+            setPlayAreaSize(playArea);
+        }
+    }
 
     width = settings.graphics.game_width;
     height = settings.graphics.game_height;
@@ -569,44 +579,19 @@ void resizeContent(int width, int height)
     int windowW, windowH;
     SDL_GetWindowSize(gSdlWindow, &windowW, &windowH);
 
-    if (gFullscreen) {
-        // FULLSCREEN MODE - Handle different play area settings
+    // Windowed, Large and Massive center the content and clip the mouse to it
+    if (!gFullscreen || gPlayArea == 2 || gPlayArea == 3) {
+        bool isLarge = gFullscreen && gPlayArea == 2;
+        float scale = isLarge ? getLargePlayAreaScale(windowW) : 1.0f;
 
-        if (gPlayArea == 2) {
-            // Use the same scale calculation as applyPlayAreaResolution()
-            // centralize this later
-            float scale = std::max(0.7f, 1100.0f / static_cast<float>(windowW));
+        int offsetX = static_cast<int>((windowW * scale - gContentWidth) / 2);
+        int offsetY = static_cast<int>((windowH * scale - gContentHeight) / 2);
 
-            // Compute the offset using the effective content area width/height
-            int offsetX = static_cast<int>((windowW * scale - gContentWidth) / 2);
-            int offsetY = static_cast<int>((windowH * scale - gContentHeight) / 2);
-
-            // Clamp to avoid negative offsets (happens when the minimum width is enforced)
+        // Avoid negative offsets when the minimum width is enforced
+        if (isLarge) {
             if (offsetX < 0) offsetX = 0;
             if (offsetY < 0) offsetY = 0;
-
-            gMouseClipRect.left = offsetX;
-            gMouseClipRect.top = offsetY;
-            gMouseClipRect.right = offsetX + gContentWidth - 1;
-            gMouseClipRect.bottom = offsetY + gContentHeight - 1;
-        } else if (gPlayArea == 3) { // "Huge" play area (100% of screen)
-            // Content fills the entire screen
-            // Center the content (will be stretched to fill)
-            int offsetX = ((windowW - gContentWidth) / 2);
-            int offsetY = ((windowH - gContentHeight) / 2);
-
-            gMouseClipRect.left = offsetX;
-            gMouseClipRect.top = offsetY;
-            gMouseClipRect.right = offsetX + gContentWidth - 1;
-            gMouseClipRect.bottom = offsetY + gContentHeight - 1;
         }
-        // Note: Original (640x480) and Default (800x500) modes use the
-        // same logic as windowed mode (centered content)
-
-    } else {
-        // WINDOWED MODE - Always center the content with black borders
-        int offsetX = (windowW - gContentWidth) / 2;
-        int offsetY = (windowH - gContentHeight) / 2;
 
         gMouseClipRect.left = offsetX;
         gMouseClipRect.top = offsetY;
@@ -618,64 +603,10 @@ void resizeContent(int width, int height)
     renderPresent();
 }
 
-/**
- * Resizes content with aspect ratio preservation option.
- *
- * Same functionality as the basic resizeContent(), but allows specifying
- * whether to preserve the content's aspect ratio when stretching.
- * This is used when the game switches between different display modes
- * (e.g., from gameplay to menus).
- *
- * @param preserveAspect When true, content maintains its original aspect ratio
- *                       when scaled; when false, content stretches to fill.
- */
 void resizeContent(int width, int height, bool preserveAspect)
 {
-    gContentWidth = width;
-    gContentHeight = height;
     gPreserveAspect = preserveAspect;
-
-    // Reuse the same positioning logic from the simpler version
-    int windowW, windowH;
-    SDL_GetWindowSize(gSdlWindow, &windowW, &windowH);
-
-    if (gFullscreen) {
-        if (gPlayArea == 2) {
-            // Use the same scale calculation as applyPlayAreaResolution()
-            float scale = std::max(0.7f, 1100.0f / static_cast<float>(windowW));
-
-            // Compute the offset using the effective content area width/height
-            int offsetX = static_cast<int>((windowW * scale - gContentWidth) / 2);
-            int offsetY = static_cast<int>((windowH * scale - gContentHeight) / 2);
-
-            // Clamp to avoid negative offsets (happens when the minimum width is enforced)
-            if (offsetX < 0) offsetX = 0;
-            if (offsetY < 0) offsetY = 0;
-
-            gMouseClipRect.left = offsetX;
-            gMouseClipRect.top = offsetY;
-            gMouseClipRect.right = offsetX + gContentWidth - 1;
-            gMouseClipRect.bottom = offsetY + gContentHeight - 1;
-        } else if (gPlayArea == 3) {
-            int offsetX = ((windowW - gContentWidth) / 2);
-            int offsetY = ((windowH - gContentHeight) / 2);
-
-            gMouseClipRect.left = offsetX;
-            gMouseClipRect.top = offsetY;
-            gMouseClipRect.right = offsetX + gContentWidth - 1;
-            gMouseClipRect.bottom = offsetY + gContentHeight - 1;
-        }
-    } else {
-        int offsetX = (windowW - gContentWidth) / 2;
-        int offsetY = (windowH - gContentHeight) / 2;
-
-        gMouseClipRect.left = offsetX;
-        gMouseClipRect.top = offsetY;
-        gMouseClipRect.right = offsetX + gContentWidth - 1;
-        gMouseClipRect.bottom = offsetY + gContentHeight - 1;
-    }
-
-    renderPresent();
+    resizeContent(width, height);
 }
 
 void renderPresent()
