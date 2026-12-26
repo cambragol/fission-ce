@@ -3407,32 +3407,46 @@ static int _obj_offset_table_init()
     }
 
     for (int parity = 0; parity < 2; parity++) {
-        int originTile = tileFromScreenXY(gObjectsUpdateAreaPixelBounds.left, gObjectsUpdateAreaPixelBounds.top);
-        if (originTile != -1) {
-            int* offsets = _offsetTable[gCenterTile & 1];
-            int originTileX;
-            int originTileY;
-            tileToScreenXY(originTile, &originTileX, &originTileY);
+        int originX = gObjectsUpdateAreaPixelBounds.left;
+        int originY = gObjectsUpdateAreaPixelBounds.top;
+        int originTile = tileFromScreenXY(originX, originY);
 
-            int parityShift = 16;
-            originTileX += 16;
-            originTileY += 8;
-            if (originTileX > gObjectsUpdateAreaPixelBounds.left) {
-                parityShift = -parityShift;
+        // At very high resolutions the corner is off the hex grid. Move toward the
+        // center by (64, 48) steps to keep the same hex alingment.
+        while (originTile == -1 && originY < gObjectsUpdateAreaPixelBounds.bottom) {
+            originX += 64;
+            originY += 48;
+            originTile = tileFromScreenXY(originX, originY);
+        }
+
+        if (originTile == -1) {
+            goto err;
+        }
+
+        int* offsets = _offsetTable[gCenterTile & 1];
+        int originTileX;
+        int originTileY;
+        tileToScreenXY(originTile, &originTileX, &originTileY);
+
+        int parityShift = 16;
+        originTileX += 16;
+        originTileY += 8;
+        if (originTileX > originX) {
+            parityShift = -parityShift;
+        }
+
+        int tileX = originTileX;
+        for (int y = 0; y < gObjectsUpdateAreaHexHeight; y++) {
+            for (int x = 0; x < gObjectsUpdateAreaHexWidth; x++) {
+                // The area could extend past the grid so keep the real offset instead of -1.
+                int tile = tileFromScreenXY(tileX, originTileY, true);
+                tileX += 32;
+                *offsets++ = tile - originTile;
             }
 
-            int tileX = originTileX;
-            for (int y = 0; y < gObjectsUpdateAreaHexHeight; y++) {
-                for (int x = 0; x < gObjectsUpdateAreaHexWidth; x++) {
-                    int tile = tileFromScreenXY(tileX, originTileY);
-                    tileX += 32;
-                    *offsets++ = tile - originTile;
-                }
-
-                tileX = parityShift + originTileX;
-                originTileY += 12;
-                parityShift = -parityShift;
-            }
+            tileX = parityShift + originTileX;
+            originTileY += 12;
+            parityShift = -parityShift;
         }
 
         if (tileSetCenter(gCenterTile + 1, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) == -1) {
