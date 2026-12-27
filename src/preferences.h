@@ -126,6 +126,8 @@ int preferencesInit();
 int doPreferences(bool animated);
 int preferencesSave(File* stream);
 int preferencesLoad(File* stream);
+void setPlayAreaSize(int playArea);
+float getLargePlayAreaScale(int screenWidth);
 void brightnessIncrease();
 void brightnessDecrease();
 

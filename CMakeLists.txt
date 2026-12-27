@@ -127,6 +127,8 @@ target_sources(${EXECUTABLE_NAME} PUBLIC
     "src/geometry.h"
     "src/graph_lib.cc"
     "src/graph_lib.h"
+    "src/hash.cc"
+    "src/hash.h"
     "src/heap.cc"
     "src/heap.h"
     "src/input.cc"

@@ -17,6 +17,7 @@
 #include "game.h"
 #include "game_sound.h"
 #include "game_version.h"
+#include "hash.h"
 #include "input.h"
 #include "interface.h"
 #include "item.h"
@@ -304,17 +305,6 @@ static bool gUsedPacketNum[MAX_PACKET_NUM] = { false };
 static bool gAiCollisionOccurred = false;
 static char gAiCollisionDetails[MAX_PACKET_NUM][256] = { { 0 } };
 
-// djb2 hash (same as other hashes)
-static uint32_t ai_hash_string(const char* str)
-{
-    uint32_t hash = 5381;
-    int c;
-    while ((c = *str++)) {
-        hash = ((hash << 5) + hash) + c;
-    }
-    return hash;
-}
-
 // Combine mod name and section name into a stable hash, with normalization
 static uint32_t hashModAiString(const char* modName, const char* sectionName)
 {
@@ -335,7 +325,7 @@ static uint32_t hashModAiString(const char* modName, const char* sectionName)
     }
     *dst = '\0';
 
-    return ai_hash_string(normalized);
+    return fission_hash_string_ci(normalized);
 }
 
 // Extract mod name from filename like "ai_MyMod.txt"
@@ -888,8 +878,11 @@ static void generateAiReport()
 
     time_t now = time(nullptr);
     struct tm* t = localtime(&now);
-    fprintf(report, "AI Packets Report\n");
-    fprintf(report, "Generated: %04d-%02d-%02d %02d:%02d:%02d\n\n",
+    fprintf(report,
+        "==============================================================================\n"
+        "                    FISSION - AI PACKETS REPORT\n"
+        "==============================================================================\n\n");
+    fprintf(report, "Report Generated: %04d-%02d-%02d %02d:%02d:%02d\n\n",
         t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
         t->tm_hour, t->tm_min, t->tm_sec);
     fprintf(report, "Total packets: %d\n\n", gAiPacketsLength);

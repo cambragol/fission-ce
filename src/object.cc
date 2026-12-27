@@ -1500,14 +1500,16 @@ int objectSetLocation(Object* obj, int tile, int elevation, Rect* rect)
         int roofY = tile / 200 / 2;
         if (roofX != _obj_last_roof_x || roofY != _obj_last_roof_y || elevation != _obj_last_elev) {
             int currentSquare = _square[elevation]->field_0[roofX + 100 * roofY];
-            int currentSquareFid = buildFid(OBJ_TYPE_TILE, (currentSquare >> 16) & 0xFFF, 0, 0, 0);
+            const unsigned short currentRoofWord = (unsigned short)((unsigned int)currentSquare >> 16);
+            int currentSquareFid = buildFid(OBJ_TYPE_TILE, tileWordGetArtIndex(currentRoofWord), 0, 0, 0);
             // CE: Add additional checks for -1 to prevent array lookup at index -101.
             int previousSquare = _obj_last_roof_x != -1 && _obj_last_roof_y != -1
                 ? _square[elevation]->field_0[_obj_last_roof_x + 100 * _obj_last_roof_y]
                 : 0;
+            const unsigned short previousRoofWord = (unsigned short)((unsigned int)previousSquare >> 16);
             bool isEmpty = buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0) == currentSquareFid;
 
-            if (isEmpty != _obj_last_is_empty || (((currentSquare >> 16) & 0xF000) >> 12) != (((previousSquare >> 16) & 0xF000) >> 12)) {
+            if (isEmpty != _obj_last_is_empty || ((currentRoofWord & TILE_WORD_FLAGS_MASK) != (previousRoofWord & TILE_WORD_FLAGS_MASK))) {
                 if (!_obj_last_is_empty) {
                     tile_fill_roof(_obj_last_roof_x, _obj_last_roof_y, elevation, true);
                 }
@@ -1563,7 +1565,8 @@ int objectSetLocation(Object* obj, int tile, int elevation, Rect* rect)
 // 0x48A9A0
 int _obj_reset_roof()
 {
-    int fid = buildFid(OBJ_TYPE_TILE, (_square[gDude->elevation]->field_0[_obj_last_roof_x + 100 * _obj_last_roof_y] >> 16) & 0xFFF, 0, 0, 0);
+    const unsigned short roofWord = (unsigned short)(_square[gDude->elevation]->field_0[_obj_last_roof_x + 100 * _obj_last_roof_y] >> 16);
+    int fid = buildFid(OBJ_TYPE_TILE, tileWordGetArtIndex(roofWord), 0, 0, 0);
     if (fid != buildFid(OBJ_TYPE_TILE, 1, 0, 0, 0)) {
         tile_fill_roof(_obj_last_roof_x, _obj_last_roof_y, gDude->elevation, 1);
     }
@@ -3302,30 +3305,30 @@ void _obj_preload_art_cache(int flags)
         return;
     }
 
-    unsigned char arr[4096];
+    unsigned char arr[TILE_EXTENDED_ART_LIMIT];
     memset(arr, 0, sizeof(arr));
 
     if ((flags & 0x02) == 0) {
         for (int i = 0; i < SQUARE_GRID_SIZE; i++) {
-            int v3 = _square[0]->field_0[i];
-            arr[v3 & 0xFFF] = 1;
-            arr[(v3 >> 16) & 0xFFF] = 1;
+            unsigned int square = (unsigned int)_square[0]->field_0[i];
+            arr[tileWordGetArtIndex((unsigned short)square)] = 1;
+            arr[tileWordGetArtIndex((unsigned short)(square >> 16))] = 1;
         }
     }
 
     if ((flags & 0x04) == 0) {
         for (int i = 0; i < SQUARE_GRID_SIZE; i++) {
-            int v3 = _square[1]->field_0[i];
-            arr[v3 & 0xFFF] = 1;
-            arr[(v3 >> 16) & 0xFFF] = 1;
+            unsigned int square = (unsigned int)_square[1]->field_0[i];
+            arr[tileWordGetArtIndex((unsigned short)square)] = 1;
+            arr[tileWordGetArtIndex((unsigned short)(square >> 16))] = 1;
         }
     }
 
     if ((flags & 0x08) == 0) {
         for (int i = 0; i < SQUARE_GRID_SIZE; i++) {
-            int v3 = _square[2]->field_0[i];
-            arr[v3 & 0xFFF] = 1;
-            arr[(v3 >> 16) & 0xFFF] = 1;
+            unsigned int square = (unsigned int)_square[2]->field_0[i];
+            arr[tileWordGetArtIndex((unsigned short)square)] = 1;
+            arr[tileWordGetArtIndex((unsigned short)(square >> 16))] = 1;
         }
     }
 
@@ -3357,7 +3360,7 @@ void _obj_preload_art_cache(int flags)
         }
     }
 
-    for (int i = 0; i < 4096; i++) {
+    for (int i = 0; i < TILE_EXTENDED_ART_LIMIT; i++) {
         if (arr[i] != 0) {
             int fid = buildFid(OBJ_TYPE_TILE, i, 0, 0, 0);
             if (artLock(fid, &cache_handle) != nullptr) {
@@ -3404,32 +3407,46 @@ static int _obj_offset_table_init()
     }
 
     for (int parity = 0; parity < 2; parity++) {
-        int originTile = tileFromScreenXY(gObjectsUpdateAreaPixelBounds.left, gObjectsUpdateAreaPixelBounds.top);
-        if (originTile != -1) {
-            int* offsets = _offsetTable[gCenterTile & 1];
-            int originTileX;
-            int originTileY;
-            tileToScreenXY(originTile, &originTileX, &originTileY);
+        int originX = gObjectsUpdateAreaPixelBounds.left;
+        int originY = gObjectsUpdateAreaPixelBounds.top;
+        int originTile = tileFromScreenXY(originX, originY);
 
-            int parityShift = 16;
-            originTileX += 16;
-            originTileY += 8;
-            if (originTileX > gObjectsUpdateAreaPixelBounds.left) {
-                parityShift = -parityShift;
+        // At very high resolutions the corner is off the hex grid. Move toward the
+        // center by (64, 48) steps to keep the same hex alingment.
+        while (originTile == -1 && originY < gObjectsUpdateAreaPixelBounds.bottom) {
+            originX += 64;
+            originY += 48;
+            originTile = tileFromScreenXY(originX, originY);
+        }
+
+        if (originTile == -1) {
+            goto err;
+        }
+
+        int* offsets = _offsetTable[gCenterTile & 1];
+        int originTileX;
+        int originTileY;
+        tileToScreenXY(originTile, &originTileX, &originTileY);
+
+        int parityShift = 16;
+        originTileX += 16;
+        originTileY += 8;
+        if (originTileX > originX) {
+            parityShift = -parityShift;
+        }
+
+        int tileX = originTileX;
+        for (int y = 0; y < gObjectsUpdateAreaHexHeight; y++) {
+            for (int x = 0; x < gObjectsUpdateAreaHexWidth; x++) {
+                // The area could extend past the grid so keep the real offset instead of -1.
+                int tile = tileFromScreenXY(tileX, originTileY, true);
+                tileX += 32;
+                *offsets++ = tile - originTile;
             }
 
-            int tileX = originTileX;
-            for (int y = 0; y < gObjectsUpdateAreaHexHeight; y++) {
-                for (int x = 0; x < gObjectsUpdateAreaHexWidth; x++) {
-                    int tile = tileFromScreenXY(tileX, originTileY);
-                    tileX += 32;
-                    *offsets++ = tile - originTile;
-                }
-
-                tileX = parityShift + originTileX;
-                originTileY += 12;
-                parityShift = -parityShift;
-            }
+            tileX = parityShift + originTileX;
+            originTileY += 12;
+            parityShift = -parityShift;
         }
 
         if (tileSetCenter(gCenterTile + 1, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) == -1) {

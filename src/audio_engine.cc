@@ -43,16 +43,6 @@ static void audioEngineMixin(void* userData, Uint8* stream, int length);
 static SDL_AudioSpec gAudioEngineSpec;
 static SDL_AudioDeviceID gAudioEngineDeviceId = -1;
 
-// FISSION-VOCK FIX: was a flat #define (12, raised from 8 to fit the new
-// float-speech pool on top of the old worst-case budget of background music
-// (1) + SFX (SOUND_EFFECTS_MAX_COUNT, 4) + dialogue speech (1) = 6, plus 2
-// spare). Now derived from every category's actual budget instead of a
-// hand-maintained number, so it can't silently drift out of sync with them.
-// Floats are the only category configurable at runtime (see [vock-features]
-// FloatAudioChannels in game.cfg / settings.mod_settings.float_audio_channels),
-// so this is computed once in audioEngineInit(), before the SDL device is
-// opened and the mixer callback thread starts -- gAudioEngineSoundBuffers is
-// never resized after that.
 static int audioEngineSoundBufferCount()
 {
     int floatAudioChannels = settings.mod_settings.float_audio_channels;
@@ -98,16 +88,7 @@ static void audioEngineMixin(void* userData, Uint8* stream, int length)
                     remaining = sizeof(buffer);
                 }
 
-                // FISSION-VOCK FIX: bounds-check *before* reading the next frame, not
-                // after. soundBuffer->size (derived from the decoded/loaded
-                // sound data) is not guaranteed to be an exact multiple of
-                // srcFrameSize -- confirmed via AddressSanitizer: a 2-byte
-                // (16-bit mono) frame read one byte past the end of a
-                // 72769-byte buffer (odd length) via SDL_AudioStreamPut,
-                // heap-buffer-overflow. The old code only checked
-                // soundBuffer->pos >= soundBuffer->size *after* already
-                // reading srcFrameSize bytes, so the last partial frame of
-                // any non-frame-aligned buffer could read past its end.
+                // Bounds-check *before* reading the next frame, not after.
                 if (soundBuffer->pos + srcFrameSize > soundBuffer->size) {
                     if (soundBuffer->looping) {
                         soundBuffer->pos = 0;
@@ -117,7 +98,7 @@ static void audioEngineMixin(void* userData, Uint8* stream, int length)
                     }
                 }
 
-                // TODO: Make something better than frame-by-frame convertion.
+                // TODO: Make something better than frame-by-frame conversion.
                 SDL_AudioStreamPut(soundBuffer->stream, (unsigned char*)soundBuffer->data + soundBuffer->pos, srcFrameSize);
                 soundBuffer->pos += srcFrameSize;
 
@@ -136,9 +117,7 @@ static void audioEngineMixin(void* userData, Uint8* stream, int length)
 
 bool audioEngineInit()
 {
-    // FISSION-VOCK ADD: sized once, here, before SDL_OpenAudioDevice() below
-    // starts the mixer callback thread that iterates this vector -- never
-    // resized afterward.
+    // Sized once, here, before SDL_OpenAudioDevice() below starts the mixer callback thread.
     gAudioEngineSoundBuffers = std::vector<AudioEngineSoundBuffer>(audioEngineSoundBufferCount());
 
     SDL_AudioSpec desiredSpec;

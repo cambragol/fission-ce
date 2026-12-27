@@ -4,7 +4,6 @@
 
 #include "db.h" // for fileOpen, fileClose
 #include "xfile.h" // for File type
-#define DIR_SEPARATOR '/'
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -1038,7 +1037,7 @@ static void artGenerateReport()
     if (artListFile) {
         // Write concise header
         const char* header = "==============================================================================\n"
-                             "Fallout Fission - Art Asset Report\n"
+                             "                      FISSION - ART ASSET REPORT\n"
                              "==============================================================================\n"
                              "This report shows how art assets are loaded - essential for mod debugging, and\n"
                              "finding IDs for mod art assets.\n\n"

@@ -12,6 +12,7 @@
 #include "critter.h"
 #include "debug.h"
 #include "display_monitor.h"
+#include "elevator.h"
 #include "game.h"
 #include "game_dialog.h"
 #include "game_sound.h"
@@ -1461,11 +1462,14 @@ int objectUse(Object* user, Object* targetObj)
         return -1;
     }
 
-    if (PID_TYPE(targetObj->pid) == OBJ_TYPE_SCENERY && sceneryProto->scenery.type == SCENERY_TYPE_DOOR) {
+    // All other doors retain their normal behaviour.
+    if (PID_TYPE(targetObj->pid) == OBJ_TYPE_SCENERY
+        && sceneryProto->scenery.type == SCENERY_TYPE_DOOR) {
         return objectUseDoor(user, targetObj);
     }
 
     bool scriptOverrides = false;
+    bool automaticElevatorCancelled = false;
 
     if (targetObj->sid != -1) {
         scriptSetObjects(targetObj->sid, user, targetObj);
@@ -1497,7 +1501,25 @@ int objectUse(Object* user, Object* targetObj)
         }
     }
 
-    if (!scriptOverrides) {
+    // Try automatic elevator handling only after existing behaviour
+    // has had the opportunity to handle the object.
+    if (!scriptOverrides && user == gDude) {
+        char fileName[FILENAME_LENGTH];
+
+        if (artCopyFileName(type, artGetIndex(targetObj->fid), fileName) == 0) {
+            int result = elevatorUseAutomatic(fileName, targetObj->tile);
+
+            if (result == ELEVATOR_AUTOMATIC_TRAVELLED) {
+                return 0;
+            }
+
+            if (result == ELEVATOR_AUTOMATIC_CANCELLED) {
+                automaticElevatorCancelled = true;
+            }
+        }
+    }
+
+    if (!scriptOverrides && !automaticElevatorCancelled) {
         if (user == gDude) {
             // You see: %s
             MessageListItem messageListItem;
@@ -1508,7 +1530,8 @@ int objectUse(Object* user, Object* targetObj)
 
             char formattedText[260];
             const char* name = objectGetName(targetObj);
-            snprintf(formattedText, sizeof(formattedText), messageListItem.text, name);
+            snprintf(formattedText, sizeof(formattedText),
+                messageListItem.text, name);
             displayMonitorAddMessage(formattedText);
         }
     }

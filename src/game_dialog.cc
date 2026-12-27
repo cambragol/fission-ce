@@ -4740,6 +4740,8 @@ int _gdialog_window_create()
                 _gdialog_scroll_subwin(gGameDialogWindow, true, backgroundFrmData, windowBuf, nullptr, _dialogue_subwin_len, false);
             }
 
+            gameMouseSetCursor(MOUSE_CURSOR_ARROW);
+
             if (_gdialog_buttons[0] != -1) {
                 buttonSetMouseCallbacks(_gdialog_buttons[0], nullptr, nullptr, nullptr, gameDialogBarterButtonUpMouseUp);
                 buttonSetCallbacks(_gdialog_buttons[0], _gsound_med_butt_press, _gsound_med_butt_release);
@@ -5710,7 +5712,7 @@ static int aboutLookupName(const char* search)
 // 6306 - di_talk2.frm - Fallout 2 non-vanilla variant (small screen)
 // In Fallout 1 (non-strict-vanilla) we serve the converted F1 dialog
 // panel for the NPC variant so the subwindow matches F1's visual
-// language. The party-member variant is left as the F2 original —
+// language. The party-member variant is left as the F2 original
 // F1 has no party control interface, so 389 should never come up on
 // an F1 run anyway.
 static int gameDialogGetSubwindowFrmId()

@@ -29,32 +29,46 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Check for skip-release label on associated PR
+      - name: Check release labels on associated PR
         id: check-skip
         run: |
           # Find the PR associated with this push to main (if any)
           PR_NUMBER=$(gh pr list --state merged --base main --json number,mergeCommit \
             --jq ".[] | select(.mergeCommit.oid == \"${{ github.sha }}\") | .number" 2>/dev/null || echo "")
-          
+
+          SKIP_RELEASE=false
+          POINT_RELEASE=false
+
           if [ -n "$PR_NUMBER" ]; then
             echo "Found associated PR: #$PR_NUMBER"
-            if gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" \
-              --json labels --jq '.labels[].name' | grep -q "skip-release"; then
+
+            LABELS=$(gh pr view "$PR_NUMBER" --repo "${{ github.repository }}" \
+              --json labels --jq '.labels[].name' 2>/dev/null || true)
+
+            if echo "$LABELS" | grep -Fxq "skip-release"; then
               echo "skip-release label found on PR #$PR_NUMBER"
-              echo "skip_release=true" >> $GITHUB_OUTPUT
-            else
-              echo "No skip-release label found"
-              echo "skip_release=false" >> $GITHUB_OUTPUT
+              SKIP_RELEASE=true
+            fi
+
+            if echo "$LABELS" | grep -Fxq "point-release"; then
+              echo "point-release label found on PR #$PR_NUMBER"
+              POINT_RELEASE=true
             fi
           else
-            echo "No associated PR found - proceeding with release"
-            echo "skip_release=false" >> $GITHUB_OUTPUT
+            echo "No associated PR found - proceeding with normal release"
           fi
+
+          echo "skip_release=$SKIP_RELEASE" >> $GITHUB_OUTPUT
+          echo "point_release=$POINT_RELEASE" >> $GITHUB_OUTPUT
+          echo "Skip release: $SKIP_RELEASE"
+          echo "Point release: $POINT_RELEASE"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Calculate next version
         id: version
+        env:
+          POINT_RELEASE: ${{ steps.check-skip.outputs.point_release }}
         run: |
           LATEST=$(git tag -l "beta-*" | sort -V | tail -1)
           echo "Latest tag: $LATEST"
@@ -67,7 +81,16 @@ jobs:
             MINOR=$(echo "$VERSION" | cut -d. -f2)
             PATCH=$(echo "$VERSION" | cut -d. -f3)
             BUILD=$(echo "$VERSION" | cut -d. -f4)
-            BUILD=$((BUILD + 1))
+
+            if [ "$POINT_RELEASE" = "true" ]; then
+              PATCH=$((PATCH + 1))
+              BUILD=0
+              echo "Point release requested - incrementing patch version"
+            else
+              BUILD=$((BUILD + 1))
+              echo "Normal release - incrementing build number"
+            fi
+
             NEXT="${MAJOR}.${MINOR}.${PATCH}.${BUILD}"
           fi
 
