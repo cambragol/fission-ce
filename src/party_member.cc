@@ -194,6 +194,85 @@ static const char* extractModNameFromPartyFile(const char* filename)
     return modName;
 }
 
+static void partyMemberDescriptionParseMod(Config* config, const char* section, PartyMemberDescription* desc)
+{
+    char* string;
+    if (configGetString(config, section, "area_attack_mode", &string)) {
+        while (*string != '\0') {
+            int mode;
+            strParseStrFromList(&string, &mode, gAreaAttackModeKeys, AREA_ATTACK_MODE_COUNT);
+            desc->areaAttackMode[mode] = true;
+        }
+    }
+
+    if (configGetString(config, section, "attack_who", &string)) {
+        while (*string != '\0') {
+            int who;
+            strParseStrFromList(&string, &who, gAttackWhoKeys, ATTACK_WHO_COUNT);
+            desc->attackWho[who] = true;
+        }
+    }
+
+    if (configGetString(config, section, "best_weapon", &string)) {
+        while (*string != '\0') {
+            int weapon;
+            strParseStrFromList(&string, &weapon, gBestWeaponKeys, BEST_WEAPON_COUNT);
+            desc->bestWeapon[weapon] = true;
+        }
+    }
+
+    if (configGetString(config, section, "chem_use", &string)) {
+        while (*string != '\0') {
+            int chem;
+            strParseStrFromList(&string, &chem, gChemUseKeys, CHEM_USE_COUNT);
+            desc->chemUse[chem] = true;
+        }
+    }
+
+    if (configGetString(config, section, "distance", &string)) {
+        while (*string != '\0') {
+            int dist;
+            strParseStrFromList(&string, &dist, gDistanceModeKeys, DISTANCE_COUNT);
+            desc->distanceMode[dist] = true;
+        }
+    }
+
+    if (configGetString(config, section, "run_away_mode", &string)) {
+        while (*string != '\0') {
+            int mode;
+            strParseStrFromList(&string, &mode, gRunAwayModeKeys, RUN_AWAY_MODE_COUNT);
+            desc->runAwayMode[mode] = true;
+        }
+    }
+
+    if (configGetString(config, section, "disposition", &string)) {
+        while (*string != '\0') {
+            int disp;
+            strParseStrFromList(&string, &disp, gDispositionKeys, DISPOSITION_COUNT);
+            desc->disposition[disp] = true;
+        }
+    }
+
+    int levelUpEvery;
+    if (configGetInt(config, section, "level_up_every", &levelUpEvery)) {
+        desc->level_up_every = levelUpEvery;
+
+        int levelMinimum;
+        if (configGetInt(config, section, "level_minimum", &levelMinimum)) {
+            desc->level_minimum = levelMinimum;
+        }
+
+        if (configGetString(config, section, "level_pids", &string)) {
+            while (*string != '\0' && desc->level_pids_num < PARTY_MEMBER_MAX_LEVEL) {
+                int levelPid;
+                strParseInt(&string, &levelPid);
+                desc->level_pids[desc->level_pids_num] = levelPid;
+                desc->level_pids_num++;
+            }
+        }
+    }
+}
+
 // partyMember_init
 // 0x493BC0
 int partyMembersInit()
@@ -341,19 +420,9 @@ int partyMembersInit()
         _cd_path_base,
         DIR_SEPARATOR);
 
-    modFileCount = fileNameListInit(searchPattern, &foundModFiles);
+    modFileCount = fileNameListInitInLoadOrder(searchPattern, &foundModFiles);
 
     if (modFileCount > 0) {
-        // Sort files alphabetically for consistent loading order
-        for (int i = 0; i < modFileCount - 1; i++) {
-            for (int j = i + 1; j < modFileCount; j++) {
-                if (strcmp(foundModFiles[i], foundModFiles[j]) > 0) {
-                    char* temp = foundModFiles[i];
-                    foundModFiles[i] = foundModFiles[j];
-                    foundModFiles[j] = temp;
-                }
-            }
-        }
 
         for (int i = 0; i < modFileCount; i++) {
             // Skip the base party.txt itself
@@ -377,32 +446,44 @@ int partyMembersInit()
                 int memberIdx = 0;
                 snprintf(section, sizeof(section), "Party Member %d", memberIdx);
                 while (configGetInt(&modConfig, section, "party_member_pid", &partyMemberPid)) {
-                    // Check for duplicate PID with base companions
-                    bool duplicate = false;
-                    for (int b = 1; b < baseCount; b++) { // base indices start at 1 (index 0 is dummy)
+                    // A PID identifies the companion. A later mod definition
+                    // replaces its behaviour while preserving a mod companion's
+                    // stable save-game identity and level-up progress.
+                    int duplicateBaseIndex = -1;
+                    for (int b = 1; b < baseCount; b++) { // index 0 is the dummy entry
                         if (gPartyMemberPids[b] == partyMemberPid) {
-                            duplicate = true;
+                            duplicateBaseIndex = b;
                             break;
                         }
                     }
-                    // Check for duplicate PID with previously loaded mod companions
-                    if (!duplicate) {
-                        for (const auto& mod : gModPartyMembers) {
-                            if (mod.pid == partyMemberPid) {
-                                duplicate = true;
-                                break;
-                            }
+
+                    int duplicateModIndex = -1;
+                    for (size_t modIndex = 0; modIndex < gModPartyMembers.size(); modIndex++) {
+                        if (gModPartyMembers[modIndex].pid == partyMemberPid) {
+                            duplicateModIndex = (int)modIndex;
+                            break;
                         }
                     }
 
-                    if (duplicate) {
-                        debugPrint("Warning: PID %d in mod %s (section %s) already exists, skipping.\n",
-                            partyMemberPid, modName, section);
-                    } else {
-                        // Generate stable ID
-                        uint32_t stableId = hashModPartyString(modName, section);
+                    ModPartyMember newMod;
+                    memset(&newMod, 0, sizeof(newMod));
+                    newMod.pid = partyMemberPid;
+                    partyMemberDescriptionInit(&newMod.desc);
+                    partyMemberDescriptionParseMod(&modConfig, section, &newMod.desc);
 
-                        // Check for stable ID collision with existing mods
+                    if (duplicateBaseIndex >= 0) {
+                        gPartyMemberDescriptions[duplicateBaseIndex] = newMod.desc;
+                        debugPrint("Mod %s overrides vanilla party member PID %d (section %s).\n",
+                            modName, partyMemberPid, section);
+                    } else if (duplicateModIndex >= 0) {
+                        // Keep stableId and levelInfo: save-game references must
+                        // survive a data override from a later mod.
+                        gModPartyMembers[duplicateModIndex].desc = newMod.desc;
+                        debugPrint("Mod %s overrides party member PID %d (section %s).\n",
+                            modName, partyMemberPid, section);
+                    } else {
+                        // New PID: calculate and reserve its stable save-game identity.
+                        uint32_t stableId = hashModPartyString(modName, section);
                         bool collision = false;
                         for (const auto& mod : gModPartyMembers) {
                             if (mod.stableId == stableId) {
@@ -410,6 +491,7 @@ int partyMembersInit()
                                 break;
                             }
                         }
+
                         if (collision) {
                             char errorMsg[512];
                             snprintf(errorMsg, sizeof(errorMsg),
@@ -423,100 +505,13 @@ int partyMembersInit()
                             showMesageBox(errorMsg);
                             debugPrint("\n  Collision: skipping mod companion '%s' (stableId %u)", section, stableId);
                         } else {
-                            // Create new mod companion entry
-                            ModPartyMember newMod;
-                            memset(&newMod, 0, sizeof(newMod));
                             newMod.stableId = stableId;
-                            newMod.pid = partyMemberPid;
-                            partyMemberDescriptionInit(&newMod.desc);
-
-                            char* string;
-
-                            // ----- PARSE MOD FIELDS (same as base) -----
-                            if (configGetString(&modConfig, section, "area_attack_mode", &string)) {
-                                while (*string != '\0') {
-                                    int mode;
-                                    strParseStrFromList(&string, &mode, gAreaAttackModeKeys, AREA_ATTACK_MODE_COUNT);
-                                    newMod.desc.areaAttackMode[mode] = true;
-                                }
-                            }
-
-                            if (configGetString(&modConfig, section, "attack_who", &string)) {
-                                while (*string != '\0') {
-                                    int who;
-                                    strParseStrFromList(&string, &who, gAttackWhoKeys, ATTACK_WHO_COUNT);
-                                    newMod.desc.attackWho[who] = true;
-                                }
-                            }
-
-                            if (configGetString(&modConfig, section, "best_weapon", &string)) {
-                                while (*string != '\0') {
-                                    int weapon;
-                                    strParseStrFromList(&string, &weapon, gBestWeaponKeys, BEST_WEAPON_COUNT);
-                                    newMod.desc.bestWeapon[weapon] = true;
-                                }
-                            }
-
-                            if (configGetString(&modConfig, section, "chem_use", &string)) {
-                                while (*string != '\0') {
-                                    int chem;
-                                    strParseStrFromList(&string, &chem, gChemUseKeys, CHEM_USE_COUNT);
-                                    newMod.desc.chemUse[chem] = true;
-                                }
-                            }
-
-                            if (configGetString(&modConfig, section, "distance", &string)) {
-                                while (*string != '\0') {
-                                    int dist;
-                                    strParseStrFromList(&string, &dist, gDistanceModeKeys, DISTANCE_COUNT);
-                                    newMod.desc.distanceMode[dist] = true;
-                                }
-                            }
-
-                            if (configGetString(&modConfig, section, "run_away_mode", &string)) {
-                                while (*string != '\0') {
-                                    int mode;
-                                    strParseStrFromList(&string, &mode, gRunAwayModeKeys, RUN_AWAY_MODE_COUNT);
-                                    newMod.desc.runAwayMode[mode] = true;
-                                }
-                            }
-
-                            if (configGetString(&modConfig, section, "disposition", &string)) {
-                                while (*string != '\0') {
-                                    int disp;
-                                    strParseStrFromList(&string, &disp, gDispositionKeys, DISPOSITION_COUNT);
-                                    newMod.desc.disposition[disp] = true;
-                                }
-                            }
-
-                            int levelUpEvery;
-                            if (configGetInt(&modConfig, section, "level_up_every", &levelUpEvery)) {
-                                newMod.desc.level_up_every = levelUpEvery;
-
-                                int levelMinimum;
-                                if (configGetInt(&modConfig, section, "level_minimum", &levelMinimum)) {
-                                    newMod.desc.level_minimum = levelMinimum;
-                                }
-
-                                if (configGetString(&modConfig, section, "level_pids", &string)) {
-                                    while (*string != '\0' && newMod.desc.level_pids_num < PARTY_MEMBER_MAX_LEVEL) {
-                                        int levelPid;
-                                        strParseInt(&string, &levelPid);
-                                        newMod.desc.level_pids[newMod.desc.level_pids_num] = levelPid;
-                                        newMod.desc.level_pids_num++;
-                                    }
-                                }
-                            }
-                            // ----- END PARSE MOD FIELDS -----
-
-                            // Initialize levelInfo to zero
                             newMod.levelInfo.level = 0;
                             newMod.levelInfo.numLevelUps = 0;
                             newMod.levelInfo.isEarly = 0;
 
-                            // Add to containers
                             gModPartyMembers.push_back(newMod);
-                            int modIndex = gModPartyMembers.size() - 1;
+                            int modIndex = (int)gModPartyMembers.size() - 1;
                             gStableIdToModIndex[stableId] = modIndex;
                             gModPidToStableId[partyMemberPid] = stableId;
                         }

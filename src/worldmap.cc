@@ -1414,7 +1414,7 @@ static void wmLoadModWorldmapMsgFiles()
         DIR_SEPARATOR, settings.system.language.c_str(), DIR_SEPARATOR, DIR_SEPARATOR);
 
     char** msgFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &msgFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &msgFiles);
 
     for (int i = 0; i < fileCount; i++) {
         // Extract mod name: worldmap_MyMod.msg ? "MyMod"
@@ -3026,12 +3026,12 @@ static int wmLazyLoadNamedEncounter(const char* name)
     snprintf(searchPattern, sizeof(searchPattern), "data%cworldmap_*.txt", DIR_SEPARATOR);
 
     char** modFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &modFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &modFiles);
     if (fileCount == 0) return -1;
 
     int foundSlot = -1;
 
-    for (int i = 0; i < fileCount && foundSlot == -1; i++) {
+    for (int i = fileCount - 1; i >= 0 && foundSlot == -1; i--) {
         char fullPath[COMPAT_MAX_PATH];
         snprintf(fullPath, sizeof(fullPath), "data%c%s", DIR_SEPARATOR, modFiles[i]);
 
@@ -4465,7 +4465,7 @@ static void wmAreaLoadModFiles()
     snprintf(searchPattern, sizeof(searchPattern), "data%ccity_*.txt", DIR_SEPARATOR);
 
     char** foundModFiles = nullptr;
-    int modFileCount = fileNameListInit(searchPattern, &foundModFiles);
+    int modFileCount = fileNameListInitInLoadOrder(searchPattern, &foundModFiles);
 
     if (modFileCount > 0) {
         for (int i = 0; i < modFileCount; i++) {
@@ -5437,7 +5437,7 @@ static void wmMapLoadModFiles()
     snprintf(searchPattern, sizeof(searchPattern), "data%cmaps_*.txt", DIR_SEPARATOR);
 
     char** foundModFiles = nullptr;
-    int modFileCount = fileNameListInit(searchPattern, &foundModFiles);
+    int modFileCount = fileNameListInitInLoadOrder(searchPattern, &foundModFiles);
 
     if (modFileCount > 0) {
         for (int i = 0; i < modFileCount; i++) {

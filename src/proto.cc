@@ -2871,7 +2871,7 @@ static void load_mod_proto_list(int proto_type, const char* proto_type_name)
         DIR_SEPARATOR, proto_type_name);
 
     char** mod_files = nullptr;
-    int file_count = fileNameListInit(search_pattern, &mod_files);
+    int file_count = fileNameListInitInLoadOrder(search_pattern, &mod_files);
 
     for (int i = 0; i < file_count; i++) {
         // Extract mod name from filename: "items_MyMod.lst" -> "MyMod"
@@ -2949,7 +2949,7 @@ static void load_mod_proto_msg_files()
             DIR_SEPARATOR, DIR_SEPARATOR, type_names[type]);
 
         char** msg_files = nullptr;
-        int file_count = fileNameListInit(search_pattern, &msg_files);
+        int file_count = fileNameListInitInLoadOrder(search_pattern, &msg_files);
 
         for (int i = 0; i < file_count; i++) {
             // Extract mod name: pro_item_mymod.msg -> "mymod"

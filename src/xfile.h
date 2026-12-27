@@ -68,6 +68,7 @@ long xfileGetSize(XFile* stream);
 bool xbaseReopenAll(char* paths);
 bool xbaseOpen(const char* path);
 bool xlistInit(const char* pattern, XList* xlist);
+bool xlistInitInLoadOrder(const char* pattern, XList* xlist);
 void xlistFree(XList* xlist);
 
 } // namespace fallout

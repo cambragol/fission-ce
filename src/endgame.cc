@@ -1350,23 +1350,38 @@ static int parseEndgameFile(const char* path, const char* sourceName)
             direction = atoi(tok);
         }
 
-        // Reallocate global array
-        EndgameEnding* entries = (EndgameEnding*)internal_realloc(gEndgameEndings,
-            sizeof(*entries) * (gEndgameEndingsLength + 1));
-        if (!entries) {
-            fileClose(stream);
-            return -1;
+        // A slideshow ending is identified by its GVAR/value condition. A later
+        // mod replaces the same condition; different values remain separate endings.
+        int existingIndex = -1;
+        for (int index = 0; index < gEndgameEndingsLength; index++) {
+            if (gEndgameEndings[index].gvar == gvar
+                && gEndgameEndings[index].value == value) {
+                existingIndex = index;
+                break;
+            }
         }
-        gEndgameEndings = entries;
 
-        EndgameEnding* entry = &gEndgameEndings[gEndgameEndingsLength];
-        entry->gvar = gvar;
-        entry->value = value;
-        entry->art_num = art_num;
-        strcpy(entry->voiceOverBaseName, voiceOverBaseName);
-        entry->direction = direction;
+        if (existingIndex >= 0) {
+            EndgameEnding* entry = &gEndgameEndings[existingIndex];
+            entry->art_num = art_num;
+            strcpy(entry->voiceOverBaseName, voiceOverBaseName);
+            entry->direction = direction;
+        } else {
+            EndgameEnding* entries = (EndgameEnding*)internal_realloc(gEndgameEndings,
+                sizeof(*entries) * (gEndgameEndingsLength + 1));
+            if (!entries) {
+                fileClose(stream);
+                return -1;
+            }
+            gEndgameEndings = entries;
 
-        gEndgameEndingsLength++;
+            EndgameEnding* entry = &gEndgameEndings[gEndgameEndingsLength++];
+            entry->gvar = gvar;
+            entry->value = value;
+            entry->art_num = art_num;
+            strcpy(entry->voiceOverBaseName, voiceOverBaseName);
+            entry->direction = direction;
+        }
         localCount++;
     }
     fileClose(stream);
@@ -1394,18 +1409,8 @@ static int endgameEndingInit()
         _cd_path_base, DIR_SEPARATOR);
 
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount > 0) {
-        // Sort alphabetically for consistent load order
-        for (int i = 0; i < fileCount - 1; i++) {
-            for (int j = i + 1; j < fileCount; j++) {
-                if (strcmp(foundFiles[i], foundFiles[j]) > 0) {
-                    char* temp = foundFiles[i];
-                    foundFiles[i] = foundFiles[j];
-                    foundFiles[j] = temp;
-                }
-            }
-        }
 
         for (int i = 0; i < fileCount; i++) {
             // Skip the vanilla file (just in case...)
@@ -1491,26 +1496,44 @@ static int parseEnddeathFile(const char* path, const char* sourceName)
             voiceOverBaseName[--len] = '\0';
         }
 
-        // Reallocate global array
-        EndgameDeathEnding* entries = (EndgameDeathEnding*)internal_realloc(gEndgameDeathEndings,
-            sizeof(*entries) * (gEndgameDeathEndingsLength + 1));
-        if (!entries) {
-            fileClose(stream);
-            return -1;
+        // A death ending is identified by its complete selection condition.
+        // Different world-area/level conditions may intentionally share a GVAR/value.
+        int existingIndex = -1;
+        for (int index = 0; index < gEndgameDeathEndingsLength; index++) {
+            const EndgameDeathEnding* existing = &gEndgameDeathEndings[index];
+            if (existing->gvar == gvar && existing->value == value
+                && existing->worldAreaKnown == worldAreaKnown
+                && existing->worldAreaNotKnown == worldAreaNotKnown
+                && existing->min_level == min_level) {
+                existingIndex = index;
+                break;
+            }
         }
-        gEndgameDeathEndings = entries;
 
-        EndgameDeathEnding* entry = &gEndgameDeathEndings[gEndgameDeathEndingsLength];
-        entry->gvar = gvar;
-        entry->value = value;
-        entry->worldAreaKnown = worldAreaKnown;
-        entry->worldAreaNotKnown = worldAreaNotKnown;
-        entry->min_level = min_level;
-        entry->percentage = percentage;
-        strcpy(entry->voiceOverBaseName, voiceOverBaseName);
-        entry->enabled = false; // matches original init
+        if (existingIndex >= 0) {
+            EndgameDeathEnding* entry = &gEndgameDeathEndings[existingIndex];
+            entry->percentage = percentage;
+            strcpy(entry->voiceOverBaseName, voiceOverBaseName);
+            entry->enabled = false;
+        } else {
+            EndgameDeathEnding* entries = (EndgameDeathEnding*)internal_realloc(gEndgameDeathEndings,
+                sizeof(*entries) * (gEndgameDeathEndingsLength + 1));
+            if (!entries) {
+                fileClose(stream);
+                return -1;
+            }
+            gEndgameDeathEndings = entries;
 
-        gEndgameDeathEndingsLength++;
+            EndgameDeathEnding* entry = &gEndgameDeathEndings[gEndgameDeathEndingsLength++];
+            entry->gvar = gvar;
+            entry->value = value;
+            entry->worldAreaKnown = worldAreaKnown;
+            entry->worldAreaNotKnown = worldAreaNotKnown;
+            entry->min_level = min_level;
+            entry->percentage = percentage;
+            strcpy(entry->voiceOverBaseName, voiceOverBaseName);
+            entry->enabled = false; // matches original init
+        }
         localCount++;
     }
     fileClose(stream);
@@ -1541,19 +1564,8 @@ int endgameDeathEndingInit()
         _cd_path_base, DIR_SEPARATOR);
 
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount > 0) {
-        // Sort alphabetically for consistent load order
-        for (int i = 0; i < fileCount - 1; i++) {
-            for (int j = i + 1; j < fileCount; j++) {
-                if (strcmp(foundFiles[i], foundFiles[j]) > 0) {
-                    char* temp = foundFiles[i];
-                    foundFiles[i] = foundFiles[j];
-                    foundFiles[j] = temp;
-                }
-            }
-        }
-
         for (int i = 0; i < fileCount; i++) {
             // Skip the vanilla file
             if (strcmp(foundFiles[i], "enddeath.txt") == 0)

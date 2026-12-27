@@ -2063,13 +2063,13 @@ static void loadModMapMessages()
         DIR_SEPARATOR, settings.system.language.c_str(), DIR_SEPARATOR, DIR_SEPARATOR);
 
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount == 0) {
         // Fallback to English if current language has no mod map files
         if (compat_stricmp(settings.system.language.c_str(), ENGLISH) != 0) {
             snprintf(searchPattern, sizeof(searchPattern), "text%cenglish%cgame%cmap_*.msg",
                 DIR_SEPARATOR, DIR_SEPARATOR, DIR_SEPARATOR);
-            fileCount = fileNameListInit(searchPattern, &foundFiles);
+            fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
         }
     }
 

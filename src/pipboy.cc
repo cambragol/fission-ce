@@ -659,7 +659,18 @@ static bool loadModHolodisk(const char* mod_name, const char* block_key, int gva
         return false;
     }
 
-    // Add to holodisk descriptions array (vanilla format)
+    // The GVAR is the holodisk's visibility identity. A later mod that
+    // defines the same GVAR replaces the earlier title/text in place.
+    for (int index = 0; index < gHolodisksCount; index++) {
+        HolodiskDescription* holodisk = &gHolodiskDescriptions[index];
+        if (holodisk->gvar == gvar) {
+            holodisk->name = baseId;
+            holodisk->description = baseId + 1;
+            return true;
+        }
+    }
+
+    // Add a new holodisk description (vanilla format).
     HolodiskDescription* entries = (HolodiskDescription*)internal_realloc(
         gHolodiskDescriptions,
         sizeof(HolodiskDescription) * (gHolodisksCount + 1));
@@ -669,13 +680,10 @@ static bool loadModHolodisk(const char* mod_name, const char* block_key, int gva
     }
 
     gHolodiskDescriptions = entries;
-    HolodiskDescription* holodisk = &gHolodiskDescriptions[gHolodisksCount];
-
+    HolodiskDescription* holodisk = &gHolodiskDescriptions[gHolodisksCount++];
     holodisk->gvar = gvar;
     holodisk->name = baseId; // Title is at baseId+0
     holodisk->description = baseId + 1; // First text line is at baseId+1
-
-    gHolodisksCount++;
 
     return true;
 }
@@ -4674,7 +4682,7 @@ static void questLoadModFiles()
     snprintf(searchPatternNew, sizeof(searchPatternNew), "data%cquests_*.txt", DIR_SEPARATOR);
 
     char** foundModFilesNew = nullptr;
-    int modFileCountNew = fileNameListInit(searchPatternNew, &foundModFilesNew);
+    int modFileCountNew = fileNameListInitInLoadOrder(searchPatternNew, &foundModFilesNew);
 
     if (modFileCountNew > 0) {
         for (int i = 0; i < modFileCountNew; i++) {
@@ -5094,7 +5102,7 @@ static int holodiskInit()
     snprintf(searchPattern, sizeof(searchPattern), "data%cholodisk_*.txt", DIR_SEPARATOR);
 
     char** foundModFiles = nullptr;
-    int modFileCount = fileNameListInit(searchPattern, &foundModFiles);
+    int modFileCount = fileNameListInitInLoadOrder(searchPattern, &foundModFiles);
 
     if (modFileCount > 0) {
         for (int i = 0; i < modFileCount; i++) {
@@ -5198,13 +5206,13 @@ static void cluesScanFolder()
     snprintf(folderPath, sizeof(folderPath), "text%c%s%cclues%c", DIR_SEPARATOR, langLower, DIR_SEPARATOR, DIR_SEPARATOR);
     char searchPattern[COMPAT_MAX_PATH];
     snprintf(searchPattern, sizeof(searchPattern), "%s*.txt", folderPath);
-    fileCount = fileNameListInit(searchPattern, &foundFiles);
+    fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
 
     // Fallback to English if language folder not found and not already English
     if (fileCount == 0 && strcmp(langLower, "english") != 0) {
         snprintf(folderPath, sizeof(folderPath), "text%cenglish%cclues%c", DIR_SEPARATOR, DIR_SEPARATOR, DIR_SEPARATOR);
         snprintf(searchPattern, sizeof(searchPattern), "%s*.txt", folderPath);
-        fileCount = fileNameListInit(searchPattern, &foundFiles);
+        fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     }
 
     if (fileCount <= 0) return;
@@ -5237,32 +5245,27 @@ static void cluesScanFolder()
         char* cr = strchr(firstLine, '\r');
         if (cr) *cr = '\0';
 
-        // Normalize title for duplicate check - duplicates to be ignored
+        // Normalize title to identify the article independently of its filename.
+        // A later mod definition replaces the earlier article with the same title.
         char normTitle[256];
         normalizeTitle(firstLine, normTitle, sizeof(normTitle));
 
-        // Check duplicate
-        bool duplicate = false;
+        int duplicateIndex = -1;
         for (int j = 0; j < tempCount; j++) {
             char existingNorm[256];
             normalizeTitle(tempArticles[j].title, existingNorm, sizeof(existingNorm));
             if (strcmp(existingNorm, normTitle) == 0) {
-                duplicate = true;
+                duplicateIndex = j;
                 break;
             }
         }
 
-        if (duplicate) {
-            fileClose(f);
-            continue; // just skip duplicate
-        }
-
-        // Stroe article
-        strncpy(tempArticles[tempCount].title, firstLine, sizeof(tempArticles[tempCount].title) - 1);
-        tempArticles[tempCount].title[sizeof(tempArticles[tempCount].title) - 1] = '\0';
-        strncpy(tempArticles[tempCount].filepath, fullPath, sizeof(tempArticles[tempCount].filepath) - 1);
-        tempArticles[tempCount].filepath[sizeof(tempArticles[tempCount].filepath) - 1] = '\0';
-        tempCount++;
+        // Keep the first article position, but use the later mod's content.
+        int articleIndex = duplicateIndex >= 0 ? duplicateIndex : tempCount++;
+        strncpy(tempArticles[articleIndex].title, firstLine, sizeof(tempArticles[articleIndex].title) - 1);
+        tempArticles[articleIndex].title[sizeof(tempArticles[articleIndex].title) - 1] = '\0';
+        strncpy(tempArticles[articleIndex].filepath, fullPath, sizeof(tempArticles[articleIndex].filepath) - 1);
+        tempArticles[articleIndex].filepath[sizeof(tempArticles[articleIndex].filepath) - 1] = '\0';
 
         fileClose(f);
     }

@@ -7678,19 +7678,8 @@ static int karmaInit()
         _cd_path_base, DIR_SEPARATOR);
 
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount > 0) {
-        // Sort alphabetically for consistent load order... but will it matter?
-        for (int i = 0; i < fileCount - 1; i++) {
-            for (int j = i + 1; j < fileCount; j++) {
-                if (strcmp(foundFiles[i], foundFiles[j]) > 0) {
-                    char* temp = foundFiles[i];
-                    foundFiles[i] = foundFiles[j];
-                    foundFiles[j] = temp;
-                }
-            }
-        }
-
         // Process each file
         for (int i = 0; i < fileCount; i++) {
             // Skip the vanilla file (just in case...)
@@ -7706,7 +7695,7 @@ static int karmaInit()
         fileNameListFree(&foundFiles, fileCount);
     }
 
-    // Sort all entries by gvar (same as original)
+    // Sort all entries by GVAR (same as original).
     qsort(gKarmaEntries, gKarmaEntriesLength, sizeof(*gKarmaEntries), karmaEntryCompare);
 
     // Generate a report (optional but helpful... cut later maybe)
@@ -7746,23 +7735,36 @@ static int parseKarmaFile(const char* path, const char* sourceName)
         if (!tok) continue;
         int description = atoi(tok);
 
-        // Allocate space for one more entry
-        KarmaEntry* entries = (KarmaEntry*)internal_realloc(gKarmaEntries,
-            sizeof(*entries) * (gKarmaEntriesLength + 1));
-        if (!entries) {
-            fileClose(stream);
-            return -1;
+        // A GVAR identifies a Karma definition. A later mod replaces the
+        // earlier definition while keeping its position in the sorted table.
+        int existingIndex = -1;
+        for (int index = 0; index < gKarmaEntriesLength; index++) {
+            if (gKarmaEntries[index].gvar == gvar) {
+                existingIndex = index;
+                break;
+            }
         }
-        gKarmaEntries = entries;
 
-        // Fill the new entry
-        KarmaEntry* entry = &gKarmaEntries[gKarmaEntriesLength];
-        entry->gvar = gvar;
-        entry->art_num = art_num;
-        entry->name = name;
-        entry->description = description;
+        if (existingIndex >= 0) {
+            KarmaEntry* entry = &gKarmaEntries[existingIndex];
+            entry->art_num = art_num;
+            entry->name = name;
+            entry->description = description;
+        } else {
+            KarmaEntry* entries = (KarmaEntry*)internal_realloc(gKarmaEntries,
+                sizeof(*entries) * (gKarmaEntriesLength + 1));
+            if (!entries) {
+                fileClose(stream);
+                return -1;
+            }
+            gKarmaEntries = entries;
 
-        gKarmaEntriesLength++;
+            KarmaEntry* entry = &gKarmaEntries[gKarmaEntriesLength++];
+            entry->gvar = gvar;
+            entry->art_num = art_num;
+            entry->name = name;
+            entry->description = description;
+        }
         localCount++;
     }
     fileClose(stream);
