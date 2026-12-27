@@ -754,7 +754,6 @@ static void artLoadModAssets(ArtListDescription* desc, const char* baseDir)
 
     if (fileCount > 0) {
 
-
         // Process each .lst file
         for (int i = 0; i < fileCount; i++) {
             const char* filename = foundFiles[i];
@@ -1277,7 +1276,6 @@ static void artLoadModCritterData()
     if (fileCount <= 0)
         return;
 
-
     for (int i = 0; i < fileCount; i++) {
         const char* lstFilename = foundFiles[i];
 
@@ -1504,7 +1502,6 @@ static void artLoadModHeadData(ArtListDescription* desc)
     int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount <= 0)
         return;
-
 
     for (int i = 0; i < fileCount; i++) {
         const char* lstFilename = foundFiles[i];
