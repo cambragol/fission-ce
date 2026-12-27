@@ -197,7 +197,6 @@ void settingsFromModConfig()
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_MOVIE_TIMER_ARTIMER3, settings.mod_settings.movie_timer_artimer3);
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_MOVIE_TIMER_ARTIMER4, settings.mod_settings.movie_timer_artimer4);
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_PIPBOY_AVAILABLE_AT_GAMESTART, settings.mod_settings.pipboy_available_at_gamestart);
-    modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_DAMAGE_MOD_FORMULA_KEY, settings.mod_settings.damage_mod_formula);
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_USE_LOCKPICK_FRM_KEY, settings.mod_settings.use_lockpick_frm);
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_USE_STEAL_FRM_KEY, settings.mod_settings.use_steal_frm);
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_USE_TRAPS_FRM_KEY, settings.mod_settings.use_traps_frm);
@@ -209,9 +208,7 @@ void settingsFromModConfig()
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_GAME_DIALOG_GENDER_WORDS_KEY, settings.mod_settings.game_dialog_gender_words);
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_WORLDMAP_TRAIL_MARKERS, settings.mod_settings.worldmap_trail_markers);
 
-    // FISSION-VOCK ADD: [vock-features] is its own section rather than
-    // mod_settings, so modders can find/tune it without wading through
-    // everything else in game.cfg.
+    // FISSION-VOCK
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_FLOAT_AUDIO_CHANNELS_KEY, settings.mod_settings.float_audio_channels);
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_FLOAT_DISTANCE_PER_PERCEPTION_KEY, settings.mod_settings.float_distance_per_perception);
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_FLOAT_OBSTRUCTION_DAMPENING_KEY, settings.mod_settings.float_obstruction_dampening);
@@ -219,10 +216,6 @@ void settingsFromModConfig()
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_FLOAT_AUDIO_KEY, settings.mod_settings.float_audio);
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_FLOAT_CENSOR_BLEEP_KEY, settings.mod_settings.float_censor_bleep);
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_FLOAT_VOLUME_KEY, settings.mod_settings.float_volume);
-    // FISSION-VOCK ADD: TextScramble is its own feature, not a flavor of
-    // float audio -- own on/off, own independent distance/obstruction
-    // range (see MOD_CONFIG_TEXT_SCRAMBLE_DISTANCE_PER_PERCEPTION_KEY's
-    // comment in sfall_config.h), own character pool.
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_TEXT_SCRAMBLE_KEY, settings.mod_settings.text_scramble);
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_TEXT_SCRAMBLE_DISTANCE_PER_PERCEPTION_KEY, settings.mod_settings.text_scramble_distance_per_perception);
     modSettingsRead(MOD_CONFIG_VOCK_FEATURES_KEY, MOD_CONFIG_TEXT_SCRAMBLE_OBSTRUCTION_DAMPENING_KEY, settings.mod_settings.text_scramble_obstruction_dampening);
@@ -245,13 +238,6 @@ void settingsFromModConfig()
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_PATCH_FILE, settings.mod_settings.patch_file);
     modSettingsRead(MOD_CONFIG_SCRIPTS_KEY, MOD_CONFIG_INI_CONFIG_FOLDER, settings.mod_scripts.ini_config_folder);
     modSettingsRead(MOD_CONFIG_SCRIPTS_KEY, MOD_CONFIG_GLOBAL_SCRIPT_PATHS, settings.mod_scripts.global_script_paths);
-
-    // Mods (Burst)
-    modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_ENABLED_KEY, settings.mod_settings.burst_mod_enabled);
-    modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_CENTER_MULTIPLIER_KEY, settings.mod_settings.burst_mod_center_multiplier);
-    modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_CENTER_DIVISOR_KEY, settings.mod_settings.burst_mod_center_divisor);
-    modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_TARGET_MULTIPLIER_KEY, settings.mod_settings.burst_mod_target_multiplier);
-    modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_BURST_MOD_TARGET_DIVISOR_KEY, settings.mod_settings.burst_mod_target_divisor);
 
     // Others
     modSettingsRead(MOD_CONFIG_SETTINGS_KEY, MOD_CONFIG_VERSION_STRING, settings.mod_settings.version_string);
