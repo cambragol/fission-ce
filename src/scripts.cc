@@ -3359,7 +3359,11 @@ char* _scr_get_msg_str_speech(int messageListId, int messageId, int a3, Object* 
     // script events while time fast-forwards, so NPCs off-screen fire their
     // floats back to back. The text floats stay (vanilla behavior), but
     // voicing them -- or bleeping censored ones -- during the skip is noise.
-    bool floatAudioAllowed = vockFeaturesGateOpen && !pipboyIsResting();
+    //
+    // The world also keeps running behind dialogue opened from a timed event,
+    // so other NPCs and global scripts can still float lines. Show their
+    // text, but don't let them talk over the NPC the player is talking to.
+    bool floatAudioAllowed = vockFeaturesGateOpen && !pipboyIsResting() && !gameDialogWindowActive();
 
     if (a3) {
         if (messageListItem.audio != nullptr && messageListItem.audio[0] != '\0') {
