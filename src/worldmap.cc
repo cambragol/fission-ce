@@ -1114,7 +1114,7 @@ static int wmRndOriginalCenterTile;
 // worldmap.txt
 //
 // 0x672FD4
-static Config* pConfigCfg;
+static Config* pBaseWorldmapConfig;
 
 // 0x672FD8
 static int wmTownMapSubButtonIds[7];
@@ -1414,7 +1414,7 @@ static void wmLoadModWorldmapMsgFiles()
         DIR_SEPARATOR, settings.system.language.c_str(), DIR_SEPARATOR, DIR_SEPARATOR);
 
     char** msgFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &msgFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &msgFiles);
 
     for (int i = 0; i < fileCount; i++) {
         // Extract mod name: worldmap_MyMod.msg ? "MyMod"
@@ -2031,6 +2031,7 @@ void wmWorldMap_exit()
     wmVanillaEncounterTableCount = 0;
     wmMaxEncBaseTypes = 0;
     wmVanillaEncBaseTypeCount = 0;
+    wmMaxNamedEncounterIndexUsed = -1;
 
     if (wmAreaInfoList != nullptr) {
         internal_free(wmAreaInfoList);
@@ -2386,7 +2387,9 @@ static int wmConfigInit()
         return -1;
     }
 
+    pBaseWorldmapConfig = nullptr;
     if (configRead(&config, GAME_DATA_PATH("worldmap.txt"), true)) {
+        pBaseWorldmapConfig = &config;
         for (int index = 0; index < ENCOUNTER_FREQUENCY_TYPE_COUNT; index++) {
             if (!configGetInt(&config, "data", wmFreqStrs[index], &(wmFreqValues[index]))) {
                 break;
@@ -2484,6 +2487,7 @@ static int wmConfigInit()
         wmGenerateWorldmapModsDebug();
     }
 
+    pBaseWorldmapConfig = nullptr;
     configFree(&config);
 
     return 0;
@@ -2493,8 +2497,8 @@ static int wmConfigInit()
 static int wmReadEncounterType(Config* config, char* lookupName, char* sectionKey)
 {
     // Use fixed array for vanilla tables
-    if (wmVanillaEncounterTableCount >= TOTAL_ENCOUNTER_TABLE_MAX) {
-        showMesageBox("\nwmConfigInit::Error: Too many encounter tables! Increase TOTAL_ENCOUNTER_TABLE_MAX.");
+    if (wmVanillaEncounterTableCount >= MOD_ENCOUNTER_TABLE_START) {
+        showMesageBox("\nwmConfigInit::Error: Too many vanilla encounter tables!");
         exit(1);
     }
 
@@ -2539,8 +2543,6 @@ static int wmReadEncounterType(Config* config, char* lookupName, char* sectionKe
             showMesageBox("\nwmConfigInit::Error: Encounter Table: Too many table indexes!!");
             exit(1);
         }
-
-        pConfigCfg = config;
 
         if (wmParseEncounterTableIndex(&(encounterTable->entries[encounterTable->entriesLength]), str) == -1) {
             return -1;
@@ -2650,21 +2652,136 @@ static int wmParseEncounterFromConfigSection(Config* config, const char* section
     return -1;
 }
 
+static int wmFindEncounterTableSlotByName(const char* lookupName)
+{
+    for (int index = 0; index < TOTAL_ENCOUNTER_TABLE_MAX; index++) {
+        if (wmFixedEncounterTableList[index].lookupName[0] != '\0'
+            && compat_stricmp(lookupName, wmFixedEncounterTableList[index].lookupName) == 0) {
+            return index;
+        }
+    }
+
+    return -1;
+}
+
+static int wmFindNamedEncounterSlotByName(const char* name)
+{
+    for (int index = 0; index <= wmMaxNamedEncounterIndexUsed; index++) {
+        if (wmFixedEncBaseTypeList[index].name[0] != '\0'
+            && compat_stricmp(name, wmFixedEncBaseTypeList[index].name) == 0) {
+            return index;
+        }
+    }
+
+    return -1;
+}
+
 static void wmEncounterTableLoadModFiles()
 {
     char searchPattern[COMPAT_MAX_PATH];
     snprintf(searchPattern, sizeof(searchPattern), "data%cworldmap_*.txt", DIR_SEPARATOR);
 
     char** modFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &modFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &modFiles);
+    if (fileCount <= 0) {
+        return;
+    }
 
-    if (fileCount == 0) return;
-
+    // Load named encounters from every mod before parsing any mod encounter
+    // tables. This ensures table references resolve to the highest-priority
+    // definition, independent of which mod's table happens to be parsed first.
     for (int i = 0; i < fileCount; i++) {
         char fullPath[COMPAT_MAX_PATH];
         snprintf(fullPath, sizeof(fullPath), "data%c%s", DIR_SEPARATOR, modFiles[i]);
 
-        // Extract mod name from the file
+        Config config;
+        if (!configInit(&config)) {
+            continue;
+        }
+        if (!configRead(&config, fullPath, true)) {
+            configFree(&config);
+            continue;
+        }
+
+        uint32_t modNamespace = wmGetModNamespace(fullPath);
+        int namedIndexInMod = 0;
+        int sectionCount = configGetSectionCount(&config);
+        for (int secIdx = 0; secIdx < sectionCount; secIdx++) {
+            char sectionKey[256];
+            if (!configGetSectionKey(&config, secIdx, sectionKey, sizeof(sectionKey))) {
+                continue;
+            }
+            if (strncmp(sectionKey, "Encounter: ", 11) != 0) {
+                continue;
+            }
+
+            const char* nameStart = sectionKey + 11;
+            while (*nameStart == ' ') {
+                nameStart++;
+            }
+
+            char encounterName[40];
+            strncpy(encounterName, nameStart, sizeof(encounterName) - 1);
+            encounterName[sizeof(encounterName) - 1] = '\0';
+
+            size_t nameLength = strlen(encounterName);
+            while (nameLength > 0 && encounterName[nameLength - 1] == ' ') {
+                encounterName[--nameLength] = '\0';
+            }
+
+            int localIndex = namedIndexInMod++;
+            if (encounterName[0] == '\0') {
+                continue;
+            }
+
+            // Reuse an existing logical name. If it is a vanilla encounter
+            // that has not been referenced yet, load its base slot now so the
+            // mod replaces the same slot used by existing vanilla tables.
+            int targetSlot = wmFindNamedEncounterSlotByName(encounterName);
+            if (targetSlot == -1) {
+                wmReadEncBaseType(encounterName, &targetSlot);
+            }
+
+            if (targetSlot == -1) {
+                targetSlot = wmCalculateNamedEncounterSlot(encounterName, modNamespace, localIndex);
+                if (wmFixedEncBaseTypeList[targetSlot].name[0] != '\0'
+                    && compat_stricmp(wmFixedEncBaseTypeList[targetSlot].name, encounterName) != 0) {
+                    char errorMsg[512];
+                    snprintf(errorMsg, sizeof(errorMsg),
+                        "NAMED ENCOUNTER SLOT COLLISION!\nMod file: %s\nEncounter: %s\nTarget slot: %d\nExisting: %s",
+                        fullPath, encounterName, targetSlot, wmFixedEncBaseTypeList[targetSlot].name);
+                    showMesageBox(errorMsg);
+                    continue;
+                }
+            }
+
+            Encounter parsedEncounter;
+            if (wmParseEncounterFromConfigSection(&config, sectionKey, &parsedEncounter) == 0) {
+                strncpy(parsedEncounter.name, encounterName, sizeof(parsedEncounter.name) - 1);
+                parsedEncounter.name[sizeof(parsedEncounter.name) - 1] = '\0';
+                wmFixedEncBaseTypeList[targetSlot] = parsedEncounter;
+                if (targetSlot > wmMaxNamedEncounterIndexUsed) {
+                    wmMaxNamedEncounterIndexUsed = targetSlot;
+                }
+                debugPrint("Loaded named encounter '%s' from %s into slot %d\n",
+                    encounterName, fullPath, targetSlot);
+            } else {
+                char errorMsg[256];
+                snprintf(errorMsg, sizeof(errorMsg), "Failed to parse named encounter %s in %s", encounterName, fullPath);
+                showMesageBox(errorMsg);
+            }
+        }
+
+        configFree(&config);
+    }
+
+    // Parse encounter tables only after all named encounters have been
+    // collected. Files are still processed low-to-high, so later definitions
+    // replace earlier definitions in the same logical slot.
+    for (int i = 0; i < fileCount; i++) {
+        char fullPath[COMPAT_MAX_PATH];
+        snprintf(fullPath, sizeof(fullPath), "data%c%s", DIR_SEPARATOR, modFiles[i]);
+
         char modName[64] = { 0 };
         const char* prefix = "worldmap_";
         const char* suffix = ".txt";
@@ -2681,7 +2798,9 @@ static void wmEncounterTableLoadModFiles()
         }
 
         Config config;
-        if (!configInit(&config)) continue;
+        if (!configInit(&config)) {
+            continue;
+        }
         if (!configRead(&config, fullPath, true)) {
             configFree(&config);
             continue;
@@ -2689,120 +2808,68 @@ static void wmEncounterTableLoadModFiles()
 
         uint32_t modNamespace = wmGetModNamespace(fullPath);
         int tableIndexInMod = 0;
-        int namedIndexInMod = 0;
-
-        // --- FIRST PASS: Load Encounter Tables ---
         for (int tableNum = 0; tableNum < 1000; tableNum++) {
             char section[64];
             snprintf(section, sizeof(section), "Encounter Table %d", tableNum);
 
             char* lookupName = nullptr;
-            if (!configGetString(&config, section, "lookup_name", &lookupName))
+            if (!configGetString(&config, section, "lookup_name", &lookupName)) {
                 break;
+            }
 
-            uint16_t targetSlot = wmCalculateEncounterTableSlot(lookupName, modNamespace, tableIndexInMod);
+            int localIndex = tableIndexInMod++;
+            int targetSlot = wmFindEncounterTableSlotByName(lookupName);
+            if (targetSlot == -1) {
+                targetSlot = wmCalculateEncounterTableSlot(lookupName, modNamespace, localIndex);
+            }
 
-            // Collision check
-            if (wmFixedEncounterTableList[targetSlot].lookupName[0] != '\0') {
-                if (strcmp(wmFixedEncounterTableList[targetSlot].lookupName, lookupName) != 0) {
-                    char errorMsg[512];
-                    snprintf(errorMsg, sizeof(errorMsg),
-                        "ENCOUNTER TABLE SLOT COLLISION!\nMod file: %s\nTable: %s\nTarget slot: %d\nExisting: %s",
-                        fullPath, lookupName, targetSlot, wmFixedEncounterTableList[targetSlot].lookupName);
-                    showMesageBox(errorMsg);
-                    continue;
-                }
+            if (wmFixedEncounterTableList[targetSlot].lookupName[0] != '\0'
+                && compat_stricmp(wmFixedEncounterTableList[targetSlot].lookupName, lookupName) != 0) {
+                char errorMsg[512];
+                snprintf(errorMsg, sizeof(errorMsg),
+                    "ENCOUNTER TABLE SLOT COLLISION!\nMod file: %s\nTable: %s\nTarget slot: %d\nExisting: %s",
+                    fullPath, lookupName, targetSlot, wmFixedEncounterTableList[targetSlot].lookupName);
+                showMesageBox(errorMsg);
                 continue;
             }
 
-            EncounterTable* table = &wmFixedEncounterTableList[targetSlot];
-            wmEncounterTableSlotInit(table);
-            strncpy(table->lookupName, lookupName, 40);
-            table->index = targetSlot;
-            table->msgBaseId = baseId;
-            table->localModIndex = tableIndexInMod;
+            EncounterTable parsedTable;
+            wmEncounterTableSlotInit(&parsedTable);
+            strncpy(parsedTable.lookupName, lookupName, sizeof(parsedTable.lookupName) - 1);
+            parsedTable.lookupName[sizeof(parsedTable.lookupName) - 1] = '\0';
+            parsedTable.index = targetSlot;
+            parsedTable.msgBaseId = baseId;
+            parsedTable.localModIndex = localIndex;
 
             char* mapsStr;
             if (configGetString(&config, section, "maps", &mapsStr)) {
-                while (*mapsStr != '\0' && table->mapsLength < 6) {
-                    if (strParseStrFromFunc(&mapsStr, &(table->maps[table->mapsLength]), wmParseFindMapIdxMatch) == -1) break;
-                    table->mapsLength++;
+                while (*mapsStr != '\0' && parsedTable.mapsLength < 6) {
+                    if (strParseStrFromFunc(&mapsStr, &(parsedTable.maps[parsedTable.mapsLength]), wmParseFindMapIdxMatch) == -1) {
+                        break;
+                    }
+                    parsedTable.mapsLength++;
                 }
             }
 
             int entryIndex = 0;
+            bool parseFailed = false;
             while (entryIndex < 40) {
                 char key[16];
                 snprintf(key, sizeof(key), "enc_%02d", entryIndex);
                 char* encStr;
-                if (!configGetString(&config, section, key, &encStr)) break;
-                pConfigCfg = &config;
-                if (wmParseEncounterTableIndex(&(table->entries[entryIndex]), encStr) == -1) {
+                if (!configGetString(&config, section, key, &encStr)) {
+                    break;
+                }
+                if (wmParseEncounterTableIndex(&(parsedTable.entries[entryIndex]), encStr) == -1) {
                     debugPrint("Failed to parse %s in %s\n", key, fullPath);
+                    parseFailed = true;
                     break;
                 }
                 entryIndex++;
             }
-            table->entriesLength = entryIndex;
-            tableIndexInMod++;
-        }
-
-        // Load Named Encounters using section enumeration
-        int sectionCount = configGetSectionCount(&config);
-        for (int secIdx = 0; secIdx < sectionCount; secIdx++) {
-            char sectionKey[256];
-            if (!configGetSectionKey(&config, secIdx, sectionKey, sizeof(sectionKey))) {
-                continue;
-            }
-            // Look for sections named "Encounter: Something"
-            if (strncmp(sectionKey, "Encounter: ", 11) != 0) {
-                continue;
-            }
-
-            // Extract encounter name (trim spaces)
-            const char* nameStart = sectionKey + 11;
-            while (*nameStart == ' ')
-                nameStart++;
-            char encounterName[64];
-            strncpy(encounterName, nameStart, sizeof(encounterName) - 1);
-            encounterName[sizeof(encounterName) - 1] = '\0';
-            char* end = encounterName + strlen(encounterName) - 1;
-            while (end > encounterName && *end == ' ')
-                end--;
-            *(end + 1) = '\0';
-
-            // Compute deterministic slot
-            uint16_t targetSlot = wmCalculateNamedEncounterSlot(encounterName, modNamespace, namedIndexInMod);
-
-            // Collision check
-            if (wmFixedEncBaseTypeList[targetSlot].name[0] != '\0') {
-                if (strcmp(wmFixedEncBaseTypeList[targetSlot].name, encounterName) != 0) {
-                    char errorMsg[512];
-                    snprintf(errorMsg, sizeof(errorMsg),
-                        "NAMED ENCOUNTER SLOT COLLISION!\nMod file: %s\nEncounter: %s\nTarget slot: %d\nExisting: %s",
-                        fullPath, encounterName, targetSlot, wmFixedEncBaseTypeList[targetSlot].name);
-                    showMesageBox(errorMsg);
-                    continue;
-                }
-                // Already loaded from another file (maybe same name), skip
-                namedIndexInMod++;
-                continue;
-            }
-
-            // Parse the encounter into the slot
-            Encounter* enc = &wmFixedEncBaseTypeList[targetSlot];
-            Config* oldConfig = pConfigCfg;
-            pConfigCfg = &config;
-            int result = wmParseEncounterFromConfigSection(&config, sectionKey, enc);
-            pConfigCfg = oldConfig;
-
-            if (result == 0) {
-                namedIndexInMod++;
-                debugPrint("Loaded named encounter '%s' from %s into slot %d\n", encounterName, fullPath, targetSlot);
-            } else {
-                char errmsg[256];
-                snprintf(errmsg, sizeof(errmsg), "Failed to parse named encounter %s in %s", encounterName, fullPath);
-                showMesageBox(errmsg);
+            parsedTable.entriesLength = entryIndex;
+            if (!parseFailed) {
+                wmFixedEncounterTableList[targetSlot] = parsedTable;
             }
         }
 
@@ -2819,7 +2886,7 @@ static void wmTileLoadModFiles()
     snprintf(searchPattern, sizeof(searchPattern), "data%cworldmap_*.txt", DIR_SEPARATOR);
 
     char** modFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &modFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &modFiles);
     if (fileCount == 0) return;
 
     for (int i = 0; i < fileCount; i++) {
@@ -2915,7 +2982,7 @@ static void wmWriteTileOverridesDebug(FILE* debugStream)
         "data%cworldmap_*.txt", DIR_SEPARATOR);
 
     char** modFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &modFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &modFiles);
 
     if (fileCount == 0) {
         fprintf(debugStream, "No worldmap_*.txt files found.\n\n");
@@ -3026,12 +3093,12 @@ static int wmLazyLoadNamedEncounter(const char* name)
     snprintf(searchPattern, sizeof(searchPattern), "data%cworldmap_*.txt", DIR_SEPARATOR);
 
     char** modFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &modFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &modFiles);
     if (fileCount == 0) return -1;
 
     int foundSlot = -1;
 
-    for (int i = 0; i < fileCount && foundSlot == -1; i++) {
+    for (int i = fileCount - 1; i >= 0 && foundSlot == -1; i--) {
         char fullPath[COMPAT_MAX_PATH];
         snprintf(fullPath, sizeof(fullPath), "data%c%s", DIR_SEPARATOR, modFiles[i]);
 
@@ -3051,14 +3118,16 @@ static int wmLazyLoadNamedEncounter(const char* name)
             // Found it - load into a deterministic mod slot
             uint32_t modNamespace = wmGetModNamespace(fullPath);
 
-            // Deterministic slot using name + namespace (no local index)
-            char combinedKey[256];
-            snprintf(combinedKey, sizeof(combinedKey), "%s|%u", name, modNamespace);
-            uint32_t hash = fission_hash_string_ci(combinedKey);
-            uint16_t targetSlot = MOD_NAMED_ENCOUNTER_START + (hash % (TOTAL_NAMED_ENCOUNTER_MAX - MOD_NAMED_ENCOUNTER_START));
+            // Reuse an existing logical name when possible. Otherwise use
+            // the same deterministic slot scheme as eager loading.
+            int targetSlot = wmFindNamedEncounterSlotByName(name);
+            if (targetSlot == -1) {
+                targetSlot = wmCalculateNamedEncounterSlot(name, modNamespace, 0);
+            }
 
             // Collision check
-            if (wmFixedEncBaseTypeList[targetSlot].name[0] != '\0' && strcmp(wmFixedEncBaseTypeList[targetSlot].name, name) != 0) {
+            if (wmFixedEncBaseTypeList[targetSlot].name[0] != '\0'
+                && compat_stricmp(wmFixedEncBaseTypeList[targetSlot].name, name) != 0) {
                 char errorMsg[512];
                 snprintf(errorMsg, sizeof(errorMsg),
                     "LAZY LOAD COLLISION: Encounter '%s' from %s collides with '%s' at slot %d",
@@ -3068,17 +3137,18 @@ static int wmLazyLoadNamedEncounter(const char* name)
                 continue;
             }
 
-            // Parse encounter into the slot
-            Encounter* enc = &wmFixedEncBaseTypeList[targetSlot];
-            wmEncBaseTypeSlotInit(enc);
-            strncpy(enc->name, name, 40);
-
-            Config* oldConfig = pConfigCfg;
-            pConfigCfg = &config;
-            int result = wmParseEncounterFromConfig(&config, sectionName, enc);
-            pConfigCfg = oldConfig;
+            // Parse into a temporary so a malformed higher-priority
+            // definition does not destroy an already-loaded valid one.
+            Encounter parsedEncounter;
+            int result = wmParseEncounterFromConfig(&config, sectionName, &parsedEncounter);
 
             if (result == 0) {
+                strncpy(parsedEncounter.name, name, sizeof(parsedEncounter.name) - 1);
+                parsedEncounter.name[sizeof(parsedEncounter.name) - 1] = '\0';
+                wmFixedEncBaseTypeList[targetSlot] = parsedEncounter;
+                if (targetSlot > wmMaxNamedEncounterIndexUsed) {
+                    wmMaxNamedEncounterIndexUsed = targetSlot;
+                }
                 foundSlot = targetSlot;
             } else {
                 char errmsg[256];
@@ -3313,17 +3383,22 @@ static int wmFindEncBaseTypeMatch(char* str, int* valuePtr)
 // 0x4BDF34
 static int wmReadEncBaseType(char* name, int* valuePtr)
 {
-    // First, verify the section exists in the current config (pConfigCfg)
+    // Named vanilla encounters must always come from the base worldmap.txt,
+    // never from whichever mod config happens to be parsed at the moment.
+    if (pBaseWorldmapConfig == nullptr) {
+        return -1;
+    }
+
     char section[40];
     snprintf(section, sizeof(section), "Encounter: %s", name);
     char* testString;
-    if (!configGetString(pConfigCfg, section, "type_00", &testString)) {
+    if (!configGetString(pBaseWorldmapConfig, section, "type_00", &testString)) {
         return -1; // Section doesn't exist - do NOT allocate a slot
     }
 
     // Now give it a slot
-    if (wmVanillaEncBaseTypeCount >= TOTAL_NAMED_ENCOUNTER_MAX) {
-        showMesageBox("\nwmConfigInit::Error: Too many named encounters!");
+    if (wmVanillaEncBaseTypeCount >= MOD_NAMED_ENCOUNTER_START) {
+        showMesageBox("\nwmConfigInit::Error: Too many vanilla named encounters!");
         exit(1);
     }
 
@@ -3340,7 +3415,7 @@ static int wmReadEncBaseType(char* name, int* valuePtr)
     char key[40];
     snprintf(key, sizeof(key), "type_00");
     char* string;
-    if (!configGetString(pConfigCfg, section, key, &string)) {
+    if (!configGetString(pBaseWorldmapConfig, section, key, &string)) {
         return -1;
     }
 
@@ -3349,16 +3424,16 @@ static int wmReadEncBaseType(char* name, int* valuePtr)
             return -1;
         encounter->entriesLength++;
         snprintf(key, sizeof(key), "type_%02d", encounter->entriesLength);
-        if (!configGetString(pConfigCfg, section, key, &string)) {
+        if (!configGetString(pBaseWorldmapConfig, section, key, &string)) {
             int team;
-            configGetInt(pConfigCfg, section, "team_num", &team);
+            configGetInt(pBaseWorldmapConfig, section, "team_num", &team);
             for (int i = 0; i < encounter->entriesLength; i++) {
                 EncounterEntry* entry = &(encounter->entries[i]);
                 if (PID_TYPE(entry->pid) == OBJ_TYPE_CRITTER) {
                     entry->team = team;
                 }
             }
-            if (configGetString(pConfigCfg, section, "position", &string)) {
+            if (configGetString(pBaseWorldmapConfig, section, "position", &string)) {
                 strParseStrFromList(&string, &(encounter->position), wmFormationStrs, ENCOUNTER_FORMATION_TYPE_COUNT);
                 strParseIntWithKey(&string, "spacing", &(encounter->spacing), ":");
                 strParseIntWithKey(&string, "distance", &(encounter->distance), ":");
@@ -4465,7 +4540,7 @@ static void wmAreaLoadModFiles()
     snprintf(searchPattern, sizeof(searchPattern), "data%ccity_*.txt", DIR_SEPARATOR);
 
     char** foundModFiles = nullptr;
-    int modFileCount = fileNameListInit(searchPattern, &foundModFiles);
+    int modFileCount = fileNameListInitInLoadOrder(searchPattern, &foundModFiles);
 
     if (modFileCount > 0) {
         for (int i = 0; i < modFileCount; i++) {
@@ -5331,7 +5406,7 @@ static void wmMapUpdateFromConfig(MapInfo* map, Config* config, const char* sect
 int wmMapFindIndexByLookupName(const char* lookupName)
 {
     for (int i = 0; i < wmMaxMapNum; i++) {
-        if (wmMapInfoList[i].lookupName[0] != '\0' && strcmp(wmMapInfoList[i].lookupName, lookupName) == 0) {
+        if (wmMapInfoList[i].lookupName[0] != '\0' && compat_stricmp(wmMapInfoList[i].lookupName, lookupName) == 0) {
             return i;
         }
     }
@@ -5437,7 +5512,7 @@ static void wmMapLoadModFiles()
     snprintf(searchPattern, sizeof(searchPattern), "data%cmaps_*.txt", DIR_SEPARATOR);
 
     char** foundModFiles = nullptr;
-    int modFileCount = fileNameListInit(searchPattern, &foundModFiles);
+    int modFileCount = fileNameListInitInLoadOrder(searchPattern, &foundModFiles);
 
     if (modFileCount > 0) {
         for (int i = 0; i < modFileCount; i++) {
@@ -5493,7 +5568,7 @@ static int wmMapLoadModFile(const char* filename)
         // Check if this overrides a base map
         bool overrodeBase = false;
         for (int i = 0; i < BASE_MAP_MAX; i++) {
-            if (strcmp(wmMapInfoList[i].lookupName, lookupNameStr) == 0) {
+            if (compat_stricmp(wmMapInfoList[i].lookupName, lookupNameStr) == 0) {
                 strncpy(gBaseMapOverrides[i], filename, COMPAT_MAX_PATH - 1);
                 gBaseMapOverrides[i][COMPAT_MAX_PATH - 1] = '\0';
 
@@ -5509,13 +5584,27 @@ static int wmMapLoadModFile(const char* filename)
             continue;
         }
 
-        // Calculate consistent slot for this mod map
-        uint16_t targetSlot = wmCalculateModMapSlot(lookupNameStr, modNamespace, mapIndexInThisMod);
+        // Reuse an existing mod slot for the same logical map name. This
+        // makes later mod definitions replace earlier ones instead of leaving
+        // duplicate names for the lookup function to resolve by slot number.
+        int existingSlot = -1;
+        for (int i = MOD_MAP_START; i < MOD_MAP_MAX; i++) {
+            if (wmMapInfoList[i].lookupName[0] != '\0'
+                && compat_stricmp(wmMapInfoList[i].lookupName, lookupNameStr) == 0) {
+                existingSlot = i;
+                break;
+            }
+        }
+
+        uint16_t targetSlot = existingSlot >= 0
+            ? (uint16_t)existingSlot
+            : wmCalculateModMapSlot(lookupNameStr, modNamespace, mapIndexInThisMod);
 
         gModMapNameOffset[targetSlot] = mapIndexInThisMod * 3;
 
         // Check for slot collisions with different maps
-        if (wmMapInfoList[targetSlot].lookupName[0] != '\0' && strcmp(wmMapInfoList[targetSlot].lookupName, lookupNameStr) != 0) {
+        if (wmMapInfoList[targetSlot].lookupName[0] != '\0'
+            && compat_stricmp(wmMapInfoList[targetSlot].lookupName, lookupNameStr) != 0) {
 
             char errorMsg[512];
             snprintf(errorMsg, sizeof(errorMsg),
@@ -5532,14 +5621,16 @@ static int wmMapLoadModFile(const char* filename)
             continue;
         }
 
-        // Initialize the map
+        // Initialize a new map, or update an existing logical map in place.
         MapInfo* map = &wmMapInfoList[targetSlot];
         if (map->lookupName[0] == '\0') {
             wmMapSlotInit(map);
-            strncpy(map->lookupName, lookupNameStr, 40);
+            strncpy(map->lookupName, lookupNameStr, sizeof(map->lookupName) - 1);
+            map->lookupName[sizeof(map->lookupName) - 1] = '\0';
+            wmMapInitFromConfig(map, &config, section);
+        } else {
+            wmMapUpdateFromConfig(map, &config, section);
         }
-
-        wmMapInitFromConfig(map, &config, section);
 
         mapsLoaded++;
         mapIndexInThisMod++;

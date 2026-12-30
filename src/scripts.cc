@@ -1715,20 +1715,9 @@ static int scriptsLoadScriptsList()
         DIR_SEPARATOR);
 
     char** foundModFiles = nullptr;
-    int modFileCount = fileNameListInit(searchPattern, &foundModFiles);
+    int modFileCount = fileNameListInitInLoadOrder(searchPattern, &foundModFiles);
 
     if (modFileCount > 0) {
-        // Sort files alphabetically for consistent loading order
-        for (int i = 0; i < modFileCount - 1; i++) {
-            for (int j = i + 1; j < modFileCount; j++) {
-                // Simple alphabetical sort
-                if (strcmp(foundModFiles[i], foundModFiles[j]) > 0) {
-                    char* temp = foundModFiles[i];
-                    foundModFiles[i] = foundModFiles[j];
-                    foundModFiles[j] = temp;
-                }
-            }
-        }
 
         for (int i = 0; i < modFileCount; i++) {
             // Skip base scripts.lst since we already loaded it
@@ -1801,7 +1790,16 @@ static int scriptsLoadScriptsList()
                     gScriptsListEntriesLength = newLength;
                 }
 
-                // Now check for index collision with existing assets
+                // A repeated script name is the same logical asset. The later
+                // mod in mods_order.txt replaces its metadata at the stable slot.
+                if (gScriptsListEntries[hashedId].name[0] != '\0'
+                    && compat_stricmp(gScriptsListEntries[hashedId].name, entry.name) == 0) {
+                    gScriptsListEntries[hashedId] = entry;
+                    debugPrint("\n  Overrode script '%s' at slot %d from %s", entry.name, hashedId, foundModFiles[i]);
+                    continue;
+                }
+
+                // A different script name at the same hash is a real collision.
                 if (gScriptsListEntries[hashedId].name[0] != '\0') {
                     // Collision detected - show popup and skip
                     collisionOccurred = true;

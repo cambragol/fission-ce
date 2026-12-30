@@ -1263,22 +1263,11 @@ static int loadModGlobalVars()
 
     // Find all matching files
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount <= 0) {
         // No mod GVAR files - still generate an empty report...
         generateGVarReport();
         return 0;
-    }
-
-    // Sort files alphabetically for consistent load order
-    for (int i = 0; i < fileCount - 1; i++) {
-        for (int j = i + 1; j < fileCount; j++) {
-            if (strcmp(foundFiles[i], foundFiles[j]) > 0) {
-                char* temp = foundFiles[i];
-                foundFiles[i] = foundFiles[j];
-                foundFiles[j] = temp;
-            }
-        }
     }
 
     // Bitmap to track used slots in the mod range

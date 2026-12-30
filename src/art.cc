@@ -228,6 +228,26 @@ static void addScriptMap(const char* script, const char* head, int bgGvar, int s
     scriptMapCount++;
 }
 
+// A head entry can only be associated with the script declared by its
+// highest-priority list definition. Remove the previous association before
+// applying a later definition, including definitions with no npc_script.
+static void removeScriptMapsForHead(const char* head)
+{
+    for (int index = 0; index < scriptMapCount;) {
+        if (compat_stricmp(scriptMaps[index].head, head) == 0) {
+            int remaining = scriptMapCount - index - 1;
+            if (remaining > 0) {
+                memmove(&scriptMaps[index], &scriptMaps[index + 1],
+                    sizeof(scriptMaps[0]) * remaining);
+            }
+            scriptMapCount--;
+            memset(&scriptMaps[scriptMapCount], 0, sizeof(scriptMaps[0]));
+        } else {
+            index++;
+        }
+    }
+}
+
 const char* getHeadForScript(const char* script)
 {
     int idx = findScriptMap(script);
@@ -273,41 +293,31 @@ static void getBaseNameWithoutExtension(char* dest, const char* path, size_t siz
  * - Predictable FID generation
  * - No conflicts with vanilla/variant assets
  */
+static void artNormalizeStableName(char* dest, size_t destSize, const char* filename)
+{
+    if (destSize == 0) {
+        return;
+    }
+
+    size_t length = 0;
+    for (const char* src = filename; *src && length < destSize - 1; src++) {
+        const unsigned char c = (unsigned char)*src;
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || c == '_') {
+            dest[length++] = (char)c;
+        } else if (c >= 'A' && c <= 'Z') {
+            dest[length++] = (char)(c + ('a' - 'A'));
+        }
+    }
+    dest[length] = '\0';
+}
+
 int artGetStableIndex(const char* filename)
 {
-    // Step 1: Filename normalization
-    // ------------------------------
-    // Create a standardized representation by:
-    // - Removing paths and extensions
-    // - Converting to lowercase
-    // - Keeping only alphanumeric characters and underscores
-    // Example: "Items/Plasma_Rifle.PRO" → "plasma_rifle"
+    // The normalized name is the logical identity used by the stable index.
+    // Keep this helper shared with collision handling so a true modulo collision
+    // is not mistaken for a later mod overriding the same asset.
     char normalized[64] = { 0 };
-    char* dest = normalized;
-
-    // Process each character in input filename
-    for (const char* src = filename; *src && dest < normalized + sizeof(normalized) - 1; src++) {
-        char c = *src;
-
-        // Preserve digits (0-9)
-        if (c >= '0' && c <= '9')
-            *dest++ = c;
-
-        // Preserve lowercase letters (a-z)
-        else if (c >= 'a' && c <= 'z')
-            *dest++ = c;
-
-        // Convert uppercase to lowercase (A-Z → a-z)
-        else if (c >= 'A' && c <= 'Z')
-            *dest++ = tolower(c);
-
-        // Preserve underscores as word separators
-        else if (c == '_')
-            *dest++ = c;
-
-        // Omit all other characters (paths, extensions, special chars)
-    }
-    *dest = '\0'; // Null-terminate the normalized string
+    artNormalizeStableName(normalized, sizeof(normalized), filename);
 
     // Step 2: 'Hash' generation via base-36 conversion
     // ----------------------------------------------
@@ -728,7 +738,7 @@ static void artLoadModAssets(ArtListDescription* desc, const char* baseDir)
 
     // Find all .lst files in this category directory
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
 
     // Initialize mod tracking
     desc->modCount = 0;
@@ -743,15 +753,6 @@ static void artLoadModAssets(ArtListDescription* desc, const char* baseDir)
     }
 
     if (fileCount > 0) {
-        // Sort to ensure fission.lst is processed first (highest priority)
-        for (int i = 0; i < fileCount; i++) {
-            if (strcmp(foundFiles[i], "fission.lst") == 0) {
-                char* temp = foundFiles[0];
-                foundFiles[0] = foundFiles[i];
-                foundFiles[i] = temp;
-                break;
-            }
-        }
 
         // Process each .lst file
         for (int i = 0; i < fileCount; i++) {
@@ -962,18 +963,50 @@ static void artLoadModAssets(ArtListDescription* desc, const char* baseDir)
                     bool slotOccupied = (desc->usedIndices[index] && slot[0] != '\0');
 
                     if (slotOccupied) {
-                        // --- Overwrite existing asset ---
                         char oldAsset[FILENAME_LENGTH];
                         strncpy(oldAsset, slot, FILENAME_LENGTH - 1);
                         oldAsset[FILENAME_LENGTH - 1] = '\0';
 
-                        // Build overwrite message
+                        char oldBaseName[FILENAME_LENGTH];
+                        char oldNormalized[64];
+                        char newNormalized[64];
+                        getBaseNameWithoutExtension(oldBaseName, oldAsset, sizeof(oldBaseName));
+                        artNormalizeStableName(oldNormalized, sizeof(oldNormalized), oldBaseName);
+                        artNormalizeStableName(newNormalized, sizeof(newNormalized), baseName);
+
+                        if (strcmp(oldNormalized, newNormalized) != 0) {
+                            // Different logical asset names landed in the same
+                            // hashed slot. This is a real hash collision, not an
+                            // override: preserve the first asset and reject the
+                            // unrelated definition.
+                            char message[256];
+                            snprintf(message, sizeof(message),
+                                "COLLISION: %s vs %s (from %s)",
+                                oldAsset, assetName, modName);
+
+                            if (desc->collisionDetails[index][0] == '\0') {
+                                strncpy(desc->collisionDetails[index], message,
+                                    sizeof(desc->collisionDetails[index]) - 1);
+                            } else {
+                                strncat(desc->collisionDetails[index], "\n",
+                                    sizeof(desc->collisionDetails[index]) - strlen(desc->collisionDetails[index]) - 1);
+                                strncat(desc->collisionDetails[index], message,
+                                    sizeof(desc->collisionDetails[index]) - strlen(desc->collisionDetails[index]) - 1);
+                            }
+                            desc->collisionDetails[index][sizeof(desc->collisionDetails[index]) - 1] = '\0';
+                            desc->collisionOccurred = true;
+                            debugPrint("  Rejected hash collision: %s -> slot %d (occupied by %s)\n",
+                                assetName, index, oldAsset);
+                            continue;
+                        }
+
+                        // Same logical asset in a later source: the configured
+                        // mod load order makes this definition authoritative.
                         char message[256];
                         snprintf(message, sizeof(message),
                             "OVERWRITTEN: %s -> %s (from %s)",
                             oldAsset, assetName, modName);
 
-                        // Append to collisionDetails (multi-line history)
                         if (desc->collisionDetails[index][0] == '\0') {
                             strncpy(desc->collisionDetails[index], message,
                                 sizeof(desc->collisionDetails[index]) - 1);
@@ -986,7 +1019,6 @@ static void artLoadModAssets(ArtListDescription* desc, const char* baseDir)
                         desc->collisionDetails[index][sizeof(desc->collisionDetails[index]) - 1] = '\0';
                         desc->collisionOccurred = true;
 
-                        // Replace the filename
                         strncpy(slot, assetName, FILENAME_LENGTH - 1);
                         slot[FILENAME_LENGTH - 1] = '\0';
 
@@ -1240,19 +1272,9 @@ static void artLoadModCritterData()
         DIR_SEPARATOR);
 
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount <= 0)
         return;
-
-    // Ensure fission.lst is processed first (same order as artLoadModAssets)
-    for (int i = 0; i < fileCount; i++) {
-        if (strcmp(foundFiles[i], "fission.lst") == 0) {
-            char* temp = foundFiles[0];
-            foundFiles[0] = foundFiles[i];
-            foundFiles[i] = temp;
-            break;
-        }
-    }
 
     for (int i = 0; i < fileCount; i++) {
         const char* lstFilename = foundFiles[i];
@@ -1477,19 +1499,9 @@ static void artLoadModHeadData(ArtListDescription* desc)
         DIR_SEPARATOR);
 
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount <= 0)
         return;
-
-    // Ensure fission.lst is processed first (highest priority)
-    for (int i = 0; i < fileCount; i++) {
-        if (strcmp(foundFiles[i], "fission.lst") == 0) {
-            char* temp = foundFiles[0];
-            foundFiles[0] = foundFiles[i];
-            foundFiles[i] = temp;
-            break;
-        }
-    }
 
     for (int i = 0; i < fileCount; i++) {
         const char* lstFilename = foundFiles[i];
@@ -1585,6 +1597,10 @@ static void artLoadModHeadData(ArtListDescription* desc)
                 debugPrint("  Warning: Could not find head filename '%s' from mod list\n", filename);
                 continue;
             }
+
+            // The list entry replaces all metadata for this head, including
+            // its previous npc_script association.
+            removeScriptMapsForHead(filename);
 
             // Store fidget counts
             gHeadDescriptions[index].goodFidgetCount = good;

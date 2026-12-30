@@ -50,7 +50,7 @@ bool sfall_gl_scr_init()
     }
 
     char** files = nullptr;
-    int filesLength = fileNameListInit(pattern, &files);
+    int filesLength = fileNameListInitInLoadOrder(pattern, &files);
     if (filesLength > 0) {
         for (int i = 0; i < filesLength; ++i) {
             char fullPath[COMPAT_MAX_PATH];
@@ -60,7 +60,6 @@ bool sfall_gl_scr_init()
         fileNameListFree(&files, 0);
     }
 
-    std::sort(state->paths.begin(), state->paths.end());
     return true;
 }
 

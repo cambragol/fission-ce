@@ -1,6 +1,7 @@
 #include "db.h"
 
 #include <assert.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -666,6 +667,118 @@ int fileNameListInit(const char* pattern, char*** fileNameListPtr)
     *fileNameListPtr = xlist->fileNames;
 
     return length;
+}
+
+// Compare virtual paths case-insensitively, treating either slash as the
+// same separator. Directory and DAT enumeration can return different slash
+// styles for the same path.
+static bool fileNameListSameVirtualPath(const char* left, const char* right)
+{
+    while (*left != '\0' && *right != '\0') {
+        char leftChar = *left == '\\' ? '/' : *left;
+        char rightChar = *right == '\\' ? '/' : *right;
+        if (tolower((unsigned char)leftChar) != tolower((unsigned char)rightChar)) {
+            return false;
+        }
+        left++;
+        right++;
+    }
+
+    return *left == *right;
+}
+
+// Returns discovered files in mounted-source priority order. When the same
+// virtual path exists in multiple sources, only its highest-priority copy is
+// returned. Different filenames are never sorted alphabetically.
+int fileNameListInitInLoadOrder(const char* pattern, char*** fileNameListPtr)
+{
+    if (pattern == nullptr || fileNameListPtr == nullptr) {
+        return 0;
+    }
+    *fileNameListPtr = nullptr;
+
+    FileList* fileList = (FileList*)malloc(sizeof(*fileList));
+    if (fileList == nullptr) {
+        return 0;
+    }
+
+    memset(fileList, 0, sizeof(*fileList));
+
+    XList* xlist = &(fileList->xlist);
+    if (!xlistInitInLoadOrder(pattern, xlist)) {
+        free(fileList);
+        return 0;
+    }
+
+    int uniqueCount = 0;
+    int discoveredCount = xlist->fileNamesLength;
+    for (int index = 0; index < discoveredCount; index++) {
+        bool hasHigherPriorityCopy = false;
+        for (int laterIndex = index + 1; laterIndex < discoveredCount; laterIndex++) {
+            if (fileNameListSameVirtualPath(xlist->fileNames[index], xlist->fileNames[laterIndex])) {
+                hasHigherPriorityCopy = true;
+                break;
+            }
+        }
+
+        if (hasHigherPriorityCopy) {
+            free(xlist->fileNames[index]);
+            xlist->fileNames[index] = nullptr;
+            continue;
+        }
+
+        if (uniqueCount != index) {
+            xlist->fileNames[uniqueCount] = xlist->fileNames[index];
+            xlist->fileNames[index] = nullptr;
+        }
+        uniqueCount++;
+    }
+    xlist->fileNamesLength = uniqueCount;
+
+    // Match fileNameListInit()'s wildcard handling and basename output.
+    bool isWildcard = *pattern == '*';
+    int outputCount = 0;
+    for (int index = 0; index < uniqueCount; index++) {
+        char* name = xlist->fileNames[index];
+        char dir[COMPAT_MAX_DIR];
+        char fileName[COMPAT_MAX_FNAME];
+        char extension[COMPAT_MAX_EXT];
+        compat_windows_path_to_native(name);
+        compat_splitpath(name, nullptr, dir, fileName, extension);
+
+        if (!isWildcard || *dir == '\0' || (strchr(dir, '\\') == nullptr && strchr(dir, '/') == nullptr)) {
+            char path[COMPAT_MAX_PATH];
+            snprintf(path, sizeof(path), "%s%s", fileName, extension);
+            char* outputName = compat_strdup(path);
+            if (outputName == nullptr) {
+                xlistFree(xlist);
+                xlist->fileNamesLength = -1;
+                free(fileList);
+                return 0;
+            }
+
+            free(name);
+            xlist->fileNames[outputCount] = outputName;
+            if (outputCount != index) {
+                xlist->fileNames[index] = nullptr;
+            }
+            outputCount++;
+        } else {
+            free(name);
+            xlist->fileNames[index] = nullptr;
+        }
+    }
+
+    for (int index = outputCount; index < uniqueCount; index++) {
+        xlist->fileNames[index] = nullptr;
+    }
+    xlist->fileNamesLength = outputCount;
+
+    fileList->next = gFileListHead;
+    gFileListHead = fileList;
+
+    *fileNameListPtr = xlist->fileNames;
+    return outputCount;
 }
 
 // 0x4C6868

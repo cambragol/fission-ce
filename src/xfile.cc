@@ -31,6 +31,8 @@ typedef struct XListEnumerationContext {
 typedef bool(XListEnumerationHandler)(XListEnumerationContext* context);
 
 static bool xlistEnumerate(const char* pattern, XListEnumerationHandler* handler, XList* xlist);
+static int xlistCompareFileNames(const void* left, const void* right);
+static void xlistSortRange(XList* xlist, int start);
 static int xbaseMakeDirectory(const char* path);
 static void xbaseCloseAll();
 static void xbaseExitHandler(void);
@@ -963,10 +965,163 @@ static bool xlistEnumerate(const char* pattern, XListEnumerationHandler* handler
     return findFindClose(&directoryFileFindData);
 }
 
+static int xlistCompareFileNames(const void* left, const void* right)
+{
+    return compat_stricmp(*(const char**)left, *(const char**)right);
+}
+
+// Keep entries within one source deterministic without sorting across source
+// boundaries, where the order is the mod precedence order.
+static void xlistSortRange(XList* xlist, int start)
+{
+    int count = xlist->fileNamesLength - start;
+    if (count > 1) {
+        qsort(xlist->fileNames + start, count, sizeof(*xlist->fileNames), xlistCompareFileNames);
+    }
+}
+
+// Enumerate files in the order in which their mounted sources should be
+// applied: the working directory first, then mounted sources from lowest to
+// highest priority. The normal xlistInit() remains highest-to-lowest for
+// callers that only need an ordinary file listing.
+static bool xlistEnumerateInLoadOrder(const char* pattern, XListEnumerationHandler* handler, XList* xlist)
+{
+    assert(pattern);
+    assert(handler);
+
+    char nativePattern[COMPAT_MAX_PATH];
+    strcpy(nativePattern, pattern);
+    compat_windows_path_to_native(nativePattern);
+
+    char drive[COMPAT_MAX_DRIVE];
+    char dir[COMPAT_MAX_DIR];
+    char fileName[COMPAT_MAX_FNAME];
+    char extension[COMPAT_MAX_EXT];
+    compat_splitpath(nativePattern, drive, dir, fileName, extension);
+
+    // Absolute and explicitly relative paths are direct filesystem paths in
+    // xfileOpen() too, so retain the existing enumeration behaviour for them.
+    if (drive[0] != '\0' || dir[0] == '\\' || dir[0] == '/' || dir[0] == '.') {
+        return xlistEnumerate(pattern, handler, xlist);
+    }
+
+    XListEnumerationContext context;
+    context.xlist = xlist;
+
+    DirectoryFileFindData directoryFileFindData;
+
+    // xfileOpen() searches mounted sources first and the working directory
+    // last. Apply that lowest-priority working-directory copy first.
+    int sourceStart = xlist->fileNamesLength;
+    if (fileFindFirst(nativePattern, &directoryFileFindData)) {
+        do {
+            bool isDirectory = fileFindIsDirectory(&directoryFileFindData);
+            char* entryName = fileFindGetName(&directoryFileFindData);
+
+            if (isDirectory) {
+                if (strcmp(entryName, "..") == 0 || strcmp(entryName, ".") == 0) {
+                    continue;
+                }
+                context.type = XFILE_ENUMERATION_ENTRY_TYPE_DIRECTORY;
+            } else {
+                context.type = XFILE_ENUMERATION_ENTRY_TYPE_FILE;
+            }
+
+            compat_makepath(context.name, drive, dir, entryName, nullptr);
+            if (!handler(&context)) {
+                findFindClose(&directoryFileFindData);
+                return false;
+            }
+        } while (fileFindNext(&directoryFileFindData));
+        findFindClose(&directoryFileFindData);
+    }
+    xlistSortRange(xlist, sourceStart);
+
+    // gXbaseHead is highest-priority first. Capture the chain, then walk it
+    // backwards so later mods are applied after earlier mods.
+    int xbaseCount = 0;
+    for (XBase* xbase = gXbaseHead; xbase != nullptr; xbase = xbase->next) {
+        xbaseCount++;
+    }
+
+    XBase** xbases = nullptr;
+    if (xbaseCount > 0) {
+        xbases = (XBase**)malloc(sizeof(*xbases) * xbaseCount);
+        if (xbases == nullptr) {
+            xlistFree(xlist);
+            xlist->fileNamesLength = -1;
+            return false;
+        }
+
+        int index = 0;
+        for (XBase* xbase = gXbaseHead; xbase != nullptr; xbase = xbase->next) {
+            xbases[index++] = xbase;
+        }
+    }
+
+    for (int baseIndex = xbaseCount - 1; baseIndex >= 0; baseIndex--) {
+        sourceStart = xlist->fileNamesLength;
+        XBase* xbase = xbases[baseIndex];
+        if (xbase->isDbase) {
+            DFileFindData dbaseFindData;
+            if (dbaseFindFirstEntry(xbase->dbase, &dbaseFindData, pattern)) {
+                context.type = XFILE_ENUMERATION_ENTRY_TYPE_DFILE;
+                do {
+                    strcpy(context.name, dbaseFindData.fileName);
+                    if (!handler(&context)) {
+                        dbaseFindClose(xbase->dbase, &dbaseFindData);
+                        free(xbases);
+                        return false;
+                    }
+                } while (dbaseFindNextEntry(xbase->dbase, &dbaseFindData));
+                dbaseFindClose(xbase->dbase, &dbaseFindData);
+            }
+        } else {
+            char path[COMPAT_MAX_PATH];
+            snprintf(path, sizeof(path), "%s\\%s", xbase->path, pattern);
+            compat_windows_path_to_native(path);
+
+            if (fileFindFirst(path, &directoryFileFindData)) {
+                do {
+                    bool isDirectory = fileFindIsDirectory(&directoryFileFindData);
+                    char* entryName = fileFindGetName(&directoryFileFindData);
+
+                    if (isDirectory) {
+                        if (strcmp(entryName, "..") == 0 || strcmp(entryName, ".") == 0) {
+                            continue;
+                        }
+                        context.type = XFILE_ENUMERATION_ENTRY_TYPE_DIRECTORY;
+                    } else {
+                        context.type = XFILE_ENUMERATION_ENTRY_TYPE_FILE;
+                    }
+
+                    compat_makepath(context.name, drive, dir, entryName, nullptr);
+                    if (!handler(&context)) {
+                        findFindClose(&directoryFileFindData);
+                        free(xbases);
+                        return false;
+                    }
+                } while (fileFindNext(&directoryFileFindData));
+                findFindClose(&directoryFileFindData);
+            }
+        }
+        xlistSortRange(xlist, sourceStart);
+    }
+
+    free(xbases);
+    return xlist->fileNamesLength != -1;
+}
+
 // 0x4DFF28
 bool xlistInit(const char* pattern, XList* xlist)
 {
     xlistEnumerate(pattern, xlistEnumerateHandler, xlist);
+    return xlist->fileNamesLength != -1;
+}
+
+bool xlistInitInLoadOrder(const char* pattern, XList* xlist)
+{
+    xlistEnumerateInLoadOrder(pattern, xlistEnumerateHandler, xlist);
     return xlist->fileNamesLength != -1;
 }
 

@@ -817,18 +817,8 @@ int aiInit()
         _cd_path_base, DIR_SEPARATOR);
 
     char** foundFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &foundFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &foundFiles);
     if (fileCount > 0) {
-        // Sort alphabetically
-        for (int i = 0; i < fileCount - 1; i++) {
-            for (int j = i + 1; j < fileCount; j++) {
-                if (strcmp(foundFiles[i], foundFiles[j]) > 0) {
-                    char* temp = foundFiles[i];
-                    foundFiles[i] = foundFiles[j];
-                    foundFiles[j] = temp;
-                }
-            }
-        }
 
         for (int i = 0; i < fileCount; i++) {
             if (strcmp(foundFiles[i], "ai.txt") == 0) continue;
@@ -4065,7 +4055,7 @@ static void loadModCombatAiMsgFiles()
         DIR_SEPARATOR, DIR_SEPARATOR);
 
     char** msgFiles = nullptr;
-    int fileCount = fileNameListInit(searchPattern, &msgFiles);
+    int fileCount = fileNameListInitInLoadOrder(searchPattern, &msgFiles);
 
     for (int i = 0; i < fileCount; i++) {
         // Extract mod name: combatai_MyMod.msg -> "MyMod"
