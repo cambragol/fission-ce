@@ -80,6 +80,7 @@ void speechSetEndCallback(SoundEndCallback* callback);
 int speechGetDuration();
 int speechLoad(const char* fileName, GameSoundReadLimitMode readLimitMode, GameSoundStorageType storageType, GameSoundLoopingMode loopingMode);
 bool speechLoadFloat(const char* fileName, Object* speaker);
+void floatSpeechStopAll();
 double gameSoundCalcFloatClarity(Object* speaker);
 int _gsound_speech_play_preloaded();
 void speechDelete();

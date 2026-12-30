@@ -1520,6 +1520,17 @@ bool speechLoadFloat(const char* fileName, Object* speaker)
     return true;
 }
 
+void floatSpeechStopAll()
+{
+    for (FloatSpeechSlot& slot : gFloatSpeechSlots) {
+        if (slot.sound != nullptr) {
+            soundDelete(slot.sound);
+            slot.sound = nullptr;
+            slot.speaker = nullptr;
+        }
+    }
+}
+
 void speechPause()
 {
     if (gSpeechSound != nullptr) {

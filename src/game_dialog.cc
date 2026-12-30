@@ -1039,6 +1039,8 @@ int _gdialogInitFromScript(int headFid, int reaction)
     gameMouseObjectsHide();
     gameMouseSetCursor(MOUSE_CURSOR_ARROW);
     textObjectsReset();
+    // The text of floats is gone, so stop their voices too.
+    floatSpeechStopAll();
 
     if (PID_TYPE(gGameDialogSpeaker->pid) != OBJ_TYPE_ITEM) {
         if (headFid == -1) {
