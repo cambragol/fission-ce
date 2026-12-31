@@ -846,6 +846,12 @@ static void wmGenerateMapListDebug();
 
 static void wmEncounterTableLoadModFiles();
 static void wmTileLoadModFiles();
+static void wmTileBuildCanvas();
+static void wmAreaApplyOrigin();
+static bool wmTileReadFromConfig(Config* config, const char* section, TileInfo* tile);
+static bool wmTileReadBlock(Config* config, int* colPtr, int* rowPtr, int* widthPtr, int* heightPtr);
+static void wmTileReportUnreachable();
+static bool wmTileIsBlockFile(Config* config);
 
 static void wmWriteEncounterTablesDebug(FILE* debugStream);
 static void wmWriteNamedEncountersDebug(FILE* debugStream);
@@ -952,6 +958,20 @@ static int wmMaxTileNum = 0;
 // num_horizontal_tiles
 // 0x51DDF4
 static int wmNumHorizontalTiles = 0;
+
+// Mods can add rectangles of tiles anywhere around the base map, including
+// left of and above it. Mod files, scripts and saves always treat the top-left
+// of the base map as (0, 0). In memory everything is shifted by the origin so
+// that tile indexes are never negative.
+#define WM_MAX_MAP_SIDE 32
+
+static int wmBaseTileCount = 0;
+static int wmBaseHorizontalTiles = 0;
+static int wmOriginCol = 0;
+static int wmOriginRow = 0;
+
+static inline int wmOriginX() { return wmOriginCol * WM_TILE_WIDTH; }
+static inline int wmOriginY() { return wmOriginRow * WM_TILE_HEIGHT; }
 
 // 0x51DDF8
 static CityInfo* wmAreaInfoList = nullptr;
@@ -1488,6 +1508,9 @@ int wmWorldMap_init()
         wmGenData.worldPosY = wmAreaInfoList[0].y;
         debugPrint("\nwmWorldMap_init: start position set from area 0 -> (%d, %d)",
             wmGenData.worldPosX, wmGenData.worldPosY);
+    } else {
+        wmGenData.worldPosX += wmOriginX();
+        wmGenData.worldPosY += wmOriginY();
     }
 
     wmGenData.viewportMaxX = WM_TILE_WIDTH * wmNumHorizontalTiles - gOffsets.viewWidth;
@@ -2083,9 +2106,9 @@ int wmWorldMap_save(File* stream)
         return -1;
     if (fileWriteInt32(stream, wmGenData.currentAreaId) == -1)
         return -1;
-    if (fileWriteInt32(stream, wmGenData.worldPosX) == -1)
+    if (fileWriteInt32(stream, wmGenData.worldPosX - wmOriginX()) == -1)
         return -1;
-    if (fileWriteInt32(stream, wmGenData.worldPosY) == -1)
+    if (fileWriteInt32(stream, wmGenData.worldPosY - wmOriginY()) == -1)
         return -1;
     if (fileWriteBool(stream, wmGenData.encounterIconIsVisible) == -1)
         return -1;
@@ -2106,9 +2129,9 @@ int wmWorldMap_save(File* stream)
 
     for (int areaIdx = 0; areaIdx < wmMaxAreaNum; areaIdx++) {
         CityInfo* cityInfo = &(wmAreaInfoList[areaIdx]);
-        if (fileWriteInt32(stream, cityInfo->x) == -1)
+        if (fileWriteInt32(stream, cityInfo->x - wmOriginX()) == -1)
             return -1;
-        if (fileWriteInt32(stream, cityInfo->y) == -1)
+        if (fileWriteInt32(stream, cityInfo->y - wmOriginY()) == -1)
             return -1;
         if (fileWriteInt32(stream, cityInfo->state) == -1)
             return -1;
@@ -2126,7 +2149,9 @@ int wmWorldMap_save(File* stream)
 
     if (fileWriteInt32(stream, wmMaxTileNum) == -1)
         return -1;
-    if (fileWriteInt32(stream, wmNumHorizontalTiles) == -1)
+    // Width, plus the origin in the upper bytes. Without left or up mods this
+    // is just the width, as before.
+    if (fileWriteInt32(stream, wmNumHorizontalTiles | (wmOriginCol << 8) | (wmOriginRow << 16)) == -1)
         return -1;
 
     for (int tileIndex = 0; tileIndex < wmMaxTileNum; tileIndex++) {
@@ -2189,6 +2214,8 @@ int wmWorldMap_load(File* stream)
         return -1;
     if (fileReadInt32(stream, &(wmGenData.worldPosY)) == -1)
         return -1;
+    wmGenData.worldPosX += wmOriginX();
+    wmGenData.worldPosY += wmOriginY();
     if (fileReadBool(stream, &(wmGenData.encounterIconIsVisible)) == -1)
         return -1;
     if (fileReadInt32(stream, &(wmGenData.encounterMapId)) == -1)
@@ -2242,8 +2269,8 @@ int wmWorldMap_load(File* stream)
                 bool hasProgress = (state != CITY_STATE_UNKNOWN || visitedState != 0);
                 if (hasProgress) {
                     // Restore dynamic fields from save
-                    city->x = x;
-                    city->y = y;
+                    city->x = x + wmOriginX();
+                    city->y = y + wmOriginY();
                     city->state = state;
                     city->visitedState = visitedState;
                     int entrancesToCopy = (entranceCount > ENTRANCE_LIST_CAPACITY) ? ENTRANCE_LIST_CAPACITY : entranceCount;
@@ -2267,8 +2294,8 @@ int wmWorldMap_load(File* stream)
                 }
             } else if (isBaseArea) {
                 // Base area: fully restore from save
-                city->x = x;
-                city->y = y;
+                city->x = x + wmOriginX();
+                city->y = y + wmOriginY();
                 city->state = state;
                 city->visitedState = visitedState;
                 if (entranceCount > ENTRANCE_LIST_CAPACITY)
@@ -2301,16 +2328,50 @@ int wmWorldMap_load(File* stream)
     if (fileReadInt32(stream, &numHorizontalTiles) == -1)
         return -1;
 
+    int savedWidth = numHorizontalTiles & 0xFF;
+    int savedOriginCol = (numHorizontalTiles >> 8) & 0xFF;
+    int savedOriginRow = (numHorizontalTiles >> 16) & 0xFF;
+
+    // The saved map may differ from the current one if mods were added or
+    // removed, so match tiles by their position relative to the base map.
     for (int tileIndex = 0; tileIndex < numTiles; tileIndex++) {
-        TileInfo* tile = &(wmTileInfoList[tileIndex]);
+        TileInfo* tile = nullptr;
+        if (savedWidth > 0) {
+            int col = tileIndex % savedWidth - savedOriginCol + wmOriginCol;
+            int row = tileIndex / savedWidth - savedOriginRow + wmOriginRow;
+            if (col >= 0 && col < wmNumHorizontalTiles && row >= 0 && row * wmNumHorizontalTiles + col < wmMaxTileNum) {
+                tile = &(wmTileInfoList[row * wmNumHorizontalTiles + col]);
+            }
+        }
 
         for (int column = 0; column < SUBTILE_GRID_HEIGHT; column++) {
             for (int row = 0; row < SUBTILE_GRID_WIDTH; row++) {
-                SubtileInfo* subtile = &(tile->subtiles[column][row]);
-
-                if (fileReadInt32(stream, &(subtile->state)) == -1)
+                // Always read, even if the tile no longer exists
+                int state;
+                if (fileReadInt32(stream, &state) == -1)
                     return -1;
+
+                if (tile != nullptr) {
+                    tile->subtiles[column][row].state = state;
+                }
             }
+        }
+    }
+
+    // The party may have been saved on a part of the map that is now gone
+    if (wmMaxAreaNum > 0 && wmNumHorizontalTiles > 0) {
+        int x = wmGenData.worldPosX;
+        int y = wmGenData.worldPosY;
+        bool gone = x < 0 || y < 0
+            || x >= WM_TILE_WIDTH * wmNumHorizontalTiles
+            || y >= WM_TILE_HEIGHT * (wmMaxTileNum / wmNumHorizontalTiles);
+        if (!gone) {
+            gone = wmTileInfoList[y / WM_TILE_HEIGHT * wmNumHorizontalTiles + x / WM_TILE_WIDTH].fid == -1;
+        }
+        if (gone) {
+            wmGenData.worldPosX = wmAreaInfoList[0].x;
+            wmGenData.worldPosY = wmAreaInfoList[0].y;
+            wmGenData.currentAreaId = 0;
         }
     }
 
@@ -2480,8 +2541,11 @@ static int wmConfigInit()
             }
         }
 
-        // Load tile overrides from mod files
+        // Size the map to fit all mod rectangles, then apply the mod files
+        wmTileBuildCanvas();
         wmTileLoadModFiles();
+        wmTileReportUnreachable();
+        wmAreaApplyOrigin();
 
         // Generate combined worldmap mod data report
         wmGenerateWorldmapModsDebug();
@@ -2880,6 +2944,213 @@ static void wmEncounterTableLoadModFiles()
 }
 
 // Load tile overrides from worldmap_*.txt files
+static bool wmTileReadFromConfig(Config* config, const char* section, TileInfo* tile)
+{
+    int artIndex;
+    if (!configGetInt(config, section, "art_idx", &artIndex)) {
+        return false;
+    }
+    tile->fid = buildFid(OBJ_TYPE_INTERFACE, artIndex, 0, 0, 0);
+
+    int encounterDifficulty;
+    if (configGetInt(config, section, "encounter_difficulty", &encounterDifficulty)) {
+        tile->encounterDifficultyModifier = encounterDifficulty;
+    }
+
+    char* walkMaskName;
+    if (configGetString(config, section, "walk_mask_name", &walkMaskName)) {
+        strncpy(tile->walkMaskName, walkMaskName, TILE_WALK_MASK_NAME_SIZE - 1);
+        tile->walkMaskName[TILE_WALK_MASK_NAME_SIZE - 1] = '\0';
+    }
+
+    for (int column = 0; column < SUBTILE_GRID_HEIGHT; column++) {
+        for (int row = 0; row < SUBTILE_GRID_WIDTH; row++) {
+            char key[40];
+            snprintf(key, sizeof(key), "%d_%d", row, column);
+
+            char* subtileProps;
+            if (!configGetString(config, section, key, &subtileProps)) {
+                return false;
+            }
+
+            if (wmParseSubTileInfo(tile, row, column, subtileProps) == -1) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// A file with position or size is a rectangle: its tiles are numbered from 0
+// and it never overrides base tiles, even if those keys are mistyped.
+static bool wmTileIsBlockFile(Config* config)
+{
+    char* value;
+    return configGetString(config, "Tile Data", "position", &value)
+        || configGetString(config, "Tile Data", "size", &value);
+}
+
+// Reads "position=col,row" and "size=width,height" from [Tile Data].
+static bool wmTileReadBlock(Config* config, int* colPtr, int* rowPtr, int* widthPtr, int* heightPtr)
+{
+    char* value;
+    if (!configGetString(config, "Tile Data", "position", &value)
+        || sscanf(value, " %d , %d", colPtr, rowPtr) != 2) {
+        return false;
+    }
+
+    if (!configGetString(config, "Tile Data", "size", &value)
+        || sscanf(value, " %d , %d", widthPtr, heightPtr) != 2) {
+        return false;
+    }
+
+    return *colPtr >= -WM_MAX_MAP_SIDE && *colPtr <= WM_MAX_MAP_SIDE
+        && *rowPtr >= -WM_MAX_MAP_SIDE && *rowPtr <= WM_MAX_MAP_SIDE
+        && *widthPtr >= 1 && *widthPtr <= WM_MAX_MAP_SIDE
+        && *heightPtr >= 1 && *heightPtr <= WM_MAX_MAP_SIDE;
+}
+
+// Returns true if the block fits, growing the bounds to include it.
+static bool wmTileGrowBounds(int col, int row, int width, int height, int* left, int* top, int* right, int* bottom)
+{
+    int newLeft = col < *left ? col : *left;
+    int newTop = row < *top ? row : *top;
+    int newRight = col + width > *right ? col + width : *right;
+    int newBottom = row + height > *bottom ? row + height : *bottom;
+
+    if (newRight - newLeft > WM_MAX_MAP_SIDE || newBottom - newTop > WM_MAX_MAP_SIDE) {
+        return false;
+    }
+
+    *left = newLeft;
+    *top = newTop;
+    *right = newRight;
+    *bottom = newBottom;
+    return true;
+}
+
+static void wmTileBuildCanvas()
+{
+    wmBaseTileCount = wmMaxTileNum;
+    wmBaseHorizontalTiles = wmNumHorizontalTiles;
+    wmOriginCol = 0;
+    wmOriginRow = 0;
+
+    if (wmBaseHorizontalTiles <= 0 || wmBaseTileCount < wmBaseHorizontalTiles) {
+        return;
+    }
+
+    // Bounds in base map tile coordinates
+    int left = 0;
+    int top = 0;
+    int right = wmBaseHorizontalTiles;
+    int bottom = wmBaseTileCount / wmBaseHorizontalTiles;
+
+    char searchPattern[COMPAT_MAX_PATH];
+    snprintf(searchPattern, sizeof(searchPattern), "data%cworldmap_*.txt", DIR_SEPARATOR);
+
+    char** modFiles = nullptr;
+    int fileCount = fileNameListInit(searchPattern, &modFiles);
+    if (fileCount == 0) return;
+
+    for (int i = 0; i < fileCount; i++) {
+        char fullPath[COMPAT_MAX_PATH];
+        snprintf(fullPath, sizeof(fullPath), "data%c%s", DIR_SEPARATOR, modFiles[i]);
+
+        Config config;
+        if (!configInit(&config)) continue;
+        if (configRead(&config, fullPath, true)) {
+            int col, row, width, height;
+            if (wmTileReadBlock(&config, &col, &row, &width, &height)) {
+                wmTileGrowBounds(col, row, width, height, &left, &top, &right, &bottom);
+            }
+        }
+        configFree(&config);
+    }
+
+    fileNameListFree(&modFiles, 0);
+
+    int width = right - left;
+    int height = bottom - top;
+
+    TileInfo* tiles = (TileInfo*)internal_malloc(sizeof(*tiles) * width * height);
+    if (tiles == nullptr) {
+        showMesageBox("\nwmConfigInit::Error loading tiles!");
+        exit(1);
+    }
+
+    // Cells left with fid -1 are voids: drawn black and impassable
+    memset(tiles, 0, sizeof(*tiles) * width * height);
+    for (int index = 0; index < width * height; index++) {
+        wmTileSlotInit(&(tiles[index]));
+    }
+
+    wmOriginCol = -left;
+    wmOriginRow = -top;
+
+    for (int index = 0; index < wmBaseTileCount; index++) {
+        int col = index % wmBaseHorizontalTiles + wmOriginCol;
+        int row = index / wmBaseHorizontalTiles + wmOriginRow;
+        if (row < height) {
+            tiles[row * width + col] = wmTileInfoList[index];
+        }
+    }
+
+    internal_free(wmTileInfoList);
+    wmTileInfoList = tiles;
+    wmNumHorizontalTiles = width;
+    wmMaxTileNum = width * height;
+
+    debugPrint("\nwmTileBuildCanvas: map is %dx%d tiles, origin at %d,%d", width, height, wmOriginCol, wmOriginRow);
+}
+
+// Areas are read in base map coordinates; shift them into the canvas.
+static void wmAreaApplyOrigin()
+{
+    for (int areaIdx = 0; areaIdx < wmMaxAreaNum; areaIdx++) {
+        wmAreaInfoList[areaIdx].x += wmOriginX();
+        wmAreaInfoList[areaIdx].y += wmOriginY();
+    }
+}
+
+// Log any tiles that can't be reached from the base map.
+static void wmTileReportUnreachable()
+{
+    if (wmNumHorizontalTiles <= 0 || wmMaxTileNum > WM_MAX_MAP_SIDE * WM_MAX_MAP_SIDE) {
+        return;
+    }
+
+    bool reached[WM_MAX_MAP_SIDE * WM_MAX_MAP_SIDE] = { false };
+    int start = wmOriginRow * wmNumHorizontalTiles + wmOriginCol;
+    if (start >= wmMaxTileNum) return;
+    reached[start] = true;
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int index = 0; index < wmMaxTileNum; index++) {
+            if (reached[index] || wmTileInfoList[index].fid == -1) continue;
+
+            int col = index % wmNumHorizontalTiles;
+            if ((col > 0 && reached[index - 1])
+                || (col < wmNumHorizontalTiles - 1 && reached[index + 1])
+                || (index >= wmNumHorizontalTiles && reached[index - wmNumHorizontalTiles])
+                || (index + wmNumHorizontalTiles < wmMaxTileNum && reached[index + wmNumHorizontalTiles])) {
+                reached[index] = true;
+                changed = true;
+            }
+        }
+    }
+
+    for (int index = 0; index < wmMaxTileNum; index++) {
+        if (!reached[index] && wmTileInfoList[index].fid != -1) {
+            debugPrint("\nworldmap: tile at %d,%d is not connected to the base map",
+                index % wmNumHorizontalTiles - wmOriginCol, index / wmNumHorizontalTiles - wmOriginRow);
+        }
+    }
+}
+
 static void wmTileLoadModFiles()
 {
     char searchPattern[COMPAT_MAX_PATH];
@@ -2900,7 +3171,8 @@ static void wmTileLoadModFiles()
             continue;
         }
 
-        int sectionCount = configGetSectionCount(&config);
+        // Rectangle files are handled below, not as overrides
+        int sectionCount = wmTileIsBlockFile(&config) ? 0 : configGetSectionCount(&config);
         for (int s = 0; s < sectionCount; s++) {
             char sectionKey[256];
             if (!configGetSectionKey(&config, s, sectionKey, sizeof(sectionKey)))
@@ -2911,11 +3183,12 @@ static void wmTileLoadModFiles()
                 continue;
 
             int tileIdx = atoi(sectionKey + 5);
-            if (tileIdx < 0 || tileIdx >= wmMaxTileNum) {
-                debugPrint("wmTileLoadModFiles: Invalid tile index %d in %s", tileIdx, fullPath);
+            if (tileIdx < 0 || tileIdx >= wmBaseTileCount) {
                 continue;
             }
-            TileInfo* tile = &wmTileInfoList[tileIdx];
+            int mapIdx = (tileIdx / wmBaseHorizontalTiles + wmOriginRow) * wmNumHorizontalTiles
+                + tileIdx % wmBaseHorizontalTiles + wmOriginCol;
+            TileInfo* tile = &wmTileInfoList[mapIdx];
 
             // Override tile-level properties
             int artIdx;
@@ -2956,6 +3229,41 @@ static void wmTileLoadModFiles()
                             debugPrint("Failed to parse subtile override %s in %s", key, fullPath);
                         }
                     }
+                }
+            }
+        }
+
+        // Paste this file's rectangle, replacing whatever is in those cells
+        int col, row, width, height;
+        if (wmTileReadBlock(&config, &col, &row, &width, &height)) {
+            int left = col + wmOriginCol;
+            int top = row + wmOriginRow;
+            int mapHeight = wmMaxTileNum / wmNumHorizontalTiles;
+
+            if (left < 0 || top < 0 || left + width > wmNumHorizontalTiles || top + height > mapHeight) {
+                debugPrint("\nwmTileLoadModFiles: rectangle in %s exceeds the %d tile limit, skipped", fullPath, WM_MAX_MAP_SIDE);
+            } else {
+                for (int local = 0; local < width * height; local++) {
+                    char section[40];
+                    snprintf(section, sizeof(section), "Tile %d", local);
+
+                    TileInfo newTile;
+                    memset(&newTile, 0, sizeof(newTile));
+                    wmTileSlotInit(&newTile);
+
+                    if (!wmTileReadFromConfig(&config, section, &newTile)) {
+                        debugPrint("\nwmTileLoadModFiles: [%s] missing or incomplete in %s", section, fullPath);
+                        continue;
+                    }
+
+                    TileInfo* target = &(wmTileInfoList[(top + local / width) * wmNumHorizontalTiles + left + local % width]);
+                    if (target->fid != -1) {
+                        debugPrint("\nwmTileLoadModFiles: %s overwrites tile at %d,%d", fullPath, col + local % width, row + local / width);
+                    }
+                    if (target->walkMaskData != nullptr) {
+                        internal_free(target->walkMaskData);
+                    }
+                    *target = newTile;
                 }
             }
         }
@@ -3007,6 +3315,34 @@ static void wmWriteTileOverridesDebug(FILE* debugStream)
             continue;
         }
 
+        if (wmTileIsBlockFile(&config)) {
+            int col, row, width, height;
+            if (!wmTileReadBlock(&config, &col, &row, &width, &height)) {
+                fprintf(debugStream, "Source: %s\n  ERROR: bad position or size in [Tile Data]\n\n", modFiles[i]);
+            } else {
+                fprintf(debugStream, "Source: %s\n  Rectangle at %d,%d size %d,%d (map %dx%d, origin %d,%d)\n",
+                    modFiles[i], col, row, width, height,
+                    wmNumHorizontalTiles, wmMaxTileNum / wmNumHorizontalTiles, wmOriginCol, wmOriginRow);
+
+                for (int local = 0; local < width * height; local++) {
+                    char section[40];
+                    snprintf(section, sizeof(section), "Tile %d", local);
+
+                    TileInfo tile;
+                    memset(&tile, 0, sizeof(tile));
+                    wmTileSlotInit(&tile);
+
+                    fprintf(debugStream, "  [%s] at %d,%d: %s\n", section,
+                        col + local % width, row + local / width,
+                        wmTileReadFromConfig(&config, section, &tile) ? "OK" : "FAILED (missing or bad key)");
+                }
+                fprintf(debugStream, "\n");
+            }
+            overrideCount++;
+            configFree(&config);
+            continue;
+        }
+
         int sectionCount = configGetSectionCount(&config);
 
         for (int s = 0; s < sectionCount; s++) {
@@ -3026,10 +3362,10 @@ static void wmWriteTileOverridesDebug(FILE* debugStream)
             fprintf(debugStream, "Source: %s\n", modFiles[i]);
             fprintf(debugStream, "Tile: %d [%s]\n", tileIdx, sectionKey);
 
-            if (tileIdx < 0 || tileIdx >= wmMaxTileNum) {
+            if (tileIdx < 0 || tileIdx >= wmBaseTileCount) {
                 fprintf(debugStream,
                     "  WARNING: Invalid tile index (valid range: 0-%d)\n",
-                    wmMaxTileNum - 1);
+                    wmBaseTileCount - 1);
             }
 
             // Tile art override
@@ -6351,7 +6687,7 @@ static int wmWorldMapFunc(int a1)
                     wmGenData.walkDestinationY = 0;
                     wmGenData.isWalking = false;
 
-                    wmMatchWorldPosToArea(worldX, worldY, &(wmGenData.currentAreaId));
+                    wmMatchWorldPosToArea(wmGenData.worldPosX, wmGenData.worldPosY, &(wmGenData.currentAreaId));
 
                     wmGenData.isInCar = false;
 
@@ -6363,7 +6699,7 @@ static int wmWorldMapFunc(int a1)
                         CitySizeDescription* citySizeDescription = &(wmSphereData[city->size]);
                         int worldmapX = wmGenData.worldPosX + wmGenData.hotspotNormalFrmImage.getWidth() / 2 + citySizeDescription->frmImage.getWidth() / 2;
                         int worldmapY = wmGenData.worldPosY + wmGenData.hotspotNormalFrmImage.getHeight() / 2 + citySizeDescription->frmImage.getHeight() / 2;
-                        wmAreaSetWorldPos(CITY_CAR_OUT_OF_GAS, worldmapX, worldmapY);
+                        wmAreaSetWorldPos(CITY_CAR_OUT_OF_GAS, worldmapX - wmOriginX(), worldmapY - wmOriginY());
 
                         city->state = CITY_STATE_KNOWN;
                         city->visitedState = 1;
@@ -6908,7 +7244,7 @@ static int wmRndEncounterOccurred()
             CitySizeDescription* citySizeDescription = &(wmSphereData[city->size]);
             int worldmapX = wmGenData.worldPosX + wmGenData.hotspotNormalFrmImage.getWidth() / 2 + citySizeDescription->frmImage.getWidth() / 2;
             int worldmapY = wmGenData.worldPosY + wmGenData.hotspotNormalFrmImage.getHeight() / 2 + citySizeDescription->frmImage.getHeight() / 2;
-            wmAreaSetWorldPos(specialAreaIdx, worldmapX, worldmapY);
+            wmAreaSetWorldPos(specialAreaIdx, worldmapX - wmOriginX(), worldmapY - wmOriginY());
 
             if (city->lockState != LOCK_STATE_LOCKED) {
                 city->state = CITY_STATE_KNOWN;
@@ -7804,6 +8140,10 @@ static int wmGrabTileWalkMask(int tileIdx)
 static bool wmWorldPosInvalid(int x, int y)
 {
     int tileIdx = y / WM_TILE_HEIGHT * wmNumHorizontalTiles + x / WM_TILE_WIDTH % wmNumHorizontalTiles;
+    if (wmTileInfoList[tileIdx].fid == -1) {
+        return true;
+    }
+
     if (wmGrabTileWalkMask(tileIdx) == -1) {
         return false;
     }
@@ -8996,7 +9336,8 @@ static int wmInterfaceRefresh()
         int v23 = 0;
         int height;
         while (x < gOffsets.viewWidth) {
-            if (wmTileGrabArt(v0) == -1) {
+            bool isVoid = wmTileInfoList[v0].fid == -1;
+            if (!isVoid && wmTileGrabArt(v0) == -1) {
                 return -1;
             }
 
@@ -9023,12 +9364,17 @@ static int wmInterfaceRefresh()
             }
 
             TileInfo* tileInfo = &(wmTileInfoList[v0]);
-            blitBufferToBuffer(tileInfo->data + srcX,
-                width,
-                height,
-                WM_TILE_WIDTH,
-                wmBkWinBuf + gOffsets.windowWidth * (y + gOffsets.viewY) + gOffsets.viewX + x,
-                gOffsets.windowWidth);
+            unsigned char* dest = wmBkWinBuf + gOffsets.windowWidth * (y + gOffsets.viewY) + gOffsets.viewX + x;
+            if (isVoid) {
+                bufferFill(dest, width, height, gOffsets.windowWidth, _colorTable[COL_BLACK]);
+            } else {
+                blitBufferToBuffer(tileInfo->data + srcX,
+                    width,
+                    height,
+                    WM_TILE_WIDTH,
+                    dest,
+                    gOffsets.windowWidth);
+            }
             v0++;
 
             x += width;
@@ -9714,6 +10060,9 @@ int wmAreaSetWorldPos(int areaIdx, int x, int y)
         return -1;
     }
 
+    x += wmOriginX();
+    y += wmOriginY();
+
     if (x < 0 || x >= WM_TILE_WIDTH * wmNumHorizontalTiles) {
         return -1;
     }
@@ -9735,11 +10084,11 @@ int wmAreaSetWorldPos(int areaIdx, int x, int y)
 int wmGetPartyWorldPos(int* xPtr, int* yPtr)
 {
     if (xPtr != nullptr) {
-        *xPtr = wmGenData.worldPosX;
+        *xPtr = wmGenData.worldPosX - wmOriginX();
     }
 
     if (yPtr != nullptr) {
-        *yPtr = wmGenData.worldPosY;
+        *yPtr = wmGenData.worldPosY - wmOriginY();
     }
 
     return 0;
@@ -10789,8 +11138,8 @@ void wmBlinkRndEncounterIcon(bool special)
 
 void wmSetPartyWorldPos(int x, int y)
 {
-    wmGenData.worldPosX = x;
-    wmGenData.worldPosY = y;
+    wmGenData.worldPosX = x + wmOriginX();
+    wmGenData.worldPosY = y + wmOriginY();
 }
 
 void wmCarSetCurrentArea(int area)
